@@ -1,3 +1,0 @@
-"""
-StrategicIQ Analytics Library
-"""

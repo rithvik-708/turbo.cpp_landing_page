@@ -1,50 +1,25 @@
-# StrategicIQ
+# Turbo.cpp landing page
 
-StrategicIQ is a deterministic analytical core and structured data engine. Phase 1 establishes the mathematical foundation and database structure required for hybrid search and deterministic financial metrics, guaranteeing accuracy and zero LLM hallucination for core logic.
+Next.js (App Router) site for [Turbo.cpp](https://github.com/rithvik-708/turbo.cpp).
 
-## Architecture & Tech Stack
-- **Language**: Python (Pandas & NumPy for deterministic calculations)
-- **Database**: PostgreSQL with the `pgvector` extension (configured for `text-embedding-3-small` with 1536 dimensions)
-- **Testing**: Pytest
-
-## Directory Structure
-```text
-strategic_iq/
-├── analytics/         # Deterministic python modules (Sizing, Economics, Pricing)
-├── db/                # PostgreSQL schema (Vector store + structured relational data)
-├── scripts/           # Utilities for database seeding
-├── tests/             # Mathematical validations & Plotly JSON export tests
-├── requirements.txt   # Python dependencies
-└── README.md          # Project documentation
-```
-
-## Setup & Installation
-
-1. **Install Dependencies**
-   It's recommended to use a virtual environment.
-   ```bash
-   python -m venv .venv
-   source .venv/bin/activate  # On Windows use: .venv\Scripts\activate
-   pip install -r requirements.txt
-   ```
-
-2. **Database Setup**
-   Ensure you have a PostgreSQL database running with the `pgvector` extension enabled.
-   Run the schema setup script:
-   ```bash
-   psql -U postgres -d your_db_name < db/schema.sql
-   ```
-
-3. **Seed Mock Data**
-   Inject sample data into the database for testing:
-   ```bash
-   # Set your connection string
-   export DATABASE_URL="postgresql://user:password@localhost:5432/strategic_iq"
-   python scripts/seed_db.py
-   ```
-
-## Running Tests
-Run the deterministic unit test suite to verify all market sizing logic and Plotly integrations.
 ```bash
-pytest tests/test_analytics.py
+npm install
+npm run dev      # http://localhost:3000
+npm run build    # static prerender of /
+npm start
 ```
+
+## Layout
+
+| Path | Purpose |
+|---|---|
+| `app/layout.tsx` | Fonts (Sora, DM Sans, IBM Plex Mono via `next/font/google`), metadata |
+| `app/globals.css` | All styles; Midnight Graphite tokens in `:root` |
+| `app/page.tsx` | Section order |
+| `components/sections/*` | One component per page section (static markup) |
+| `components/TurboRuntime.tsx` | Client component that starts the interactive runtime |
+| `lib/runtime.js` | Animations and interactions: pipeline canvas, architecture explorer, inference simulation, performance demos, terminal |
+| `lib/theme.ts` | Palette constants for Canvas/JS drawing (mirrors the CSS tokens) |
+| `legacy/index.html` | The previous single-file static version, kept for reference |
+
+To change colors, edit the `:root` tokens in `app/globals.css` and the matching values in `lib/theme.ts`.

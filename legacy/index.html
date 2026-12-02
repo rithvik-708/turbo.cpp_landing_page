@@ -1,0 +1,2477 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Turbo.cpp — LLM inference closer to the metal</title>
+<meta name="description" content="Turbo.cpp is a lightweight, zero-dependency C++20 inference engine for LLaMA-family GGUF models, built around memory-mapped weights, AVX2 kernels and a custom Transformer runtime.">
+<meta name="theme-color" content="#07090D">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%2307090D'/%3E%3Cpath d='M7 9h18M16 9v15' stroke='%2373E6B5' stroke-width='3'/%3E%3Ccircle cx='16' cy='24' r='2.5' fill='%2367B7FF'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#07090D; --bg2:#0C1017; --surface:#111821; --surface2:#16202b;
+  --text:#F1F5F9; --muted:#94A3B8; --dim:#64748B;
+  --accent:#73E6B5; --accent2:#67B7FF; --warn:#F5C26B; --bad:#F38B8B;
+  --border:rgba(255,255,255,.09); --border2:rgba(255,255,255,.16);
+  --a-soft:rgba(115,230,181,.12); --b-soft:rgba(103,183,255,.12);
+  --sans:'Space Grotesk',ui-sans-serif,system-ui,sans-serif;
+  --mono:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  --r:6px; --maxw:1240px; --nav-h:60px;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:calc(var(--nav-h) + 12px);-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--text);font-family:var(--sans);font-size:16px;line-height:1.6;overflow-x:hidden;-webkit-font-smoothing:antialiased;font-variant-ligatures:none;font-feature-settings:"calt" 0,"liga" 0}
+img,svg,canvas{display:block;max-width:100%}
+a{color:inherit}
+button,input,select,textarea{font:inherit;color:inherit}
+code,kbd,pre,.mono{font-family:var(--mono)}
+::selection{background:rgba(115,230,181,.3)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:2px}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.skip{position:absolute;left:12px;top:-60px;z-index:100;background:var(--accent);color:#04110b;padding:8px 14px;font-weight:600;border-radius:4px;text-decoration:none}
+.skip:focus{top:12px}
+.wrap{max-width:var(--maxw);margin:0 auto;padding:0 32px}
+
+/* ---------- background grid ---------- */
+.grid-bg{position:fixed;inset:0;pointer-events:none;z-index:0;
+  background-image:linear-gradient(rgba(255,255,255,.028) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.028) 1px,transparent 1px);
+  background-size:56px 56px;mask-image:radial-gradient(ellipse 90% 70% at 50% 20%,#000 30%,transparent 100%)}
+main,header,footer{position:relative;z-index:1}
+
+/* ---------- nav ---------- */
+.nav{position:fixed;top:0;left:0;right:0;z-index:50;height:var(--nav-h);border-bottom:1px solid transparent;transition:background .3s,border-color .3s}
+.nav.scrolled{background:rgba(7,9,13,.86);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border-bottom-color:var(--border)}
+.nav .wrap{height:100%;display:flex;align-items:center;gap:28px}
+.brand{display:flex;align-items:center;gap:10px;text-decoration:none;font-weight:600;letter-spacing:-.01em;font-size:17px;white-space:nowrap}
+.brand-mark{width:22px;height:22px;border:1px solid var(--border2);display:grid;place-items:center;border-radius:4px}
+.brand-mark i{width:8px;height:8px;background:var(--accent);border-radius:1px;box-shadow:0 0 12px var(--accent)}
+.brand b{color:var(--accent);font-weight:600}
+.nav-links{display:flex;gap:2px;list-style:none;margin:0;padding:0;flex:1}
+.nav-links a{display:block;padding:6px 10px;font-size:13.5px;color:var(--muted);text-decoration:none;border-radius:4px;position:relative;transition:color .2s}
+.nav-links a:hover{color:var(--text)}
+.nav-links a.active{color:var(--text)}
+.nav-links a.active::after{content:"";position:absolute;left:10px;right:10px;bottom:-1px;height:1px;background:var(--accent)}
+.nav-cta{display:flex;gap:8px;align-items:center}
+.menu-btn{display:none;background:none;border:1px solid var(--border2);border-radius:4px;padding:6px 10px;font-family:var(--mono);font-size:12px;cursor:pointer}
+
+/* ---------- buttons ---------- */
+.btn{--mx:0px;--my:0px;display:inline-flex;align-items:center;gap:8px;padding:11px 18px;border-radius:5px;font-size:14.5px;font-weight:500;text-decoration:none;cursor:pointer;border:1px solid var(--border2);background:transparent;transition:border-color .2s,background .2s,color .2s;transform:translate(var(--mx),var(--my));white-space:nowrap}
+.btn:hover{border-color:rgba(255,255,255,.3);background:rgba(255,255,255,.03)}
+.btn.primary{background:var(--accent);color:#04110b;border-color:var(--accent);font-weight:600}
+.btn.primary:hover{background:#8af0c4}
+.btn.sm{padding:6px 12px;font-size:13px}
+.btn .arr{font-family:var(--mono);transition:transform .2s}
+.btn:hover .arr{transform:translateX(3px)}
+.btn svg{width:16px;height:16px}
+
+/* ---------- typography ---------- */
+.eyebrow{font-family:var(--mono);font-size:12px;letter-spacing:.14em;color:var(--accent);text-transform:uppercase}
+.eyebrow .sep{color:var(--dim);margin:0 6px}
+h1,h2,h3,h4{margin:0;font-weight:600;letter-spacing:-.025em;line-height:1.08}
+h2{font-size:clamp(34px,4.6vw,60px);max-width:16ch}
+h3{font-size:22px;letter-spacing:-.015em;line-height:1.25}
+h4{font-size:15px;letter-spacing:0}
+p{margin:0 0 1em}
+.lead{font-size:clamp(17px,1.5vw,19px);color:var(--muted);max-width:60ch}
+.muted{color:var(--muted)}
+.small{font-size:13.5px}
+.tag{display:inline-flex;align-items:center;gap:6px;font-family:var(--mono);font-size:11px;letter-spacing:.06em;text-transform:uppercase;padding:3px 8px;border:1px solid var(--border2);border-radius:3px;color:var(--muted);white-space:nowrap}
+.tag.sim{color:var(--warn);border-color:rgba(245,194,107,.35);background:rgba(245,194,107,.06)}
+.tag.ok{color:var(--accent);border-color:rgba(115,230,181,.35)}
+.tag.concept{color:var(--accent2);border-color:rgba(103,183,255,.35)}
+.tag.prop{color:#c4b5fd;border-color:rgba(196,181,253,.35)}
+code.i{font-size:.88em;background:rgba(255,255,255,.05);border:1px solid var(--border);padding:1px 5px;border-radius:3px;white-space:nowrap}
+
+/* ---------- sections ---------- */
+section{padding:120px 0;position:relative}
+.sec-head{display:grid;grid-template-columns:200px 1fr;gap:32px;margin-bottom:64px}
+.sec-index{font-family:var(--mono);font-size:12px;color:var(--dim);padding-top:14px;border-top:1px solid var(--border)}
+.sec-index b{display:block;color:var(--accent);font-weight:500;margin-bottom:4px}
+.sec-head .lead{margin-top:22px}
+.rule{height:1px;background:var(--border)}
+.panel{background:var(--bg2);border:1px solid var(--border);border-radius:var(--r);position:relative}
+.panel-h{display:flex;align-items:center;gap:10px;justify-content:space-between;padding:12px 16px;border-bottom:1px solid var(--border);font-family:var(--mono);font-size:12px;color:var(--muted);flex-wrap:wrap}
+.panel-b{padding:20px}
+.dots{display:flex;gap:6px}.dots i{width:9px;height:9px;border-radius:50%;background:#1f2937}
+
+/* reveal: layered text */
+.rv{opacity:0;transform:translateY(18px);transition:opacity .8s cubic-bezier(.2,.7,.2,1),transform .8s cubic-bezier(.2,.7,.2,1)}
+.rv.in{opacity:1;transform:none}
+.rv-d1{transition-delay:.08s}.rv-d2{transition-delay:.16s}.rv-d3{transition-delay:.24s}
+.split .w{display:inline-block;overflow:hidden;vertical-align:top}
+.split .w>span{display:inline-block;transform:translateY(105%);transition:transform .9s cubic-bezier(.2,.8,.2,1)}
+.split.in .w>span{transform:none}
+
+/* ---------- hero ---------- */
+.hero{padding:calc(var(--nav-h) + 72px) 0 56px;min-height:100vh;display:flex;flex-direction:column;justify-content:center}
+.hero-grid{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,.95fr);gap:56px;align-items:center}
+.hero h1{font-size:clamp(44px,6.4vw,92px);letter-spacing:-.045em;line-height:.98;margin:22px 0 26px}
+.hero h1 em{font-style:normal;color:var(--accent)}
+.hero .alt{font-family:var(--mono);font-size:13px;color:var(--dim);margin:-8px 0 22px}
+.hero-ctas{display:flex;gap:12px;flex-wrap:wrap;margin-top:34px}
+.boot{font-family:var(--mono);font-size:12px;color:var(--dim);margin-top:34px;min-height:5.4em;line-height:1.8}
+.boot .ok{color:var(--accent)}
+.boot .cursor{display:inline-block;width:7px;height:13px;background:var(--accent);vertical-align:-2px;animation:blink 1s steps(1) infinite}
+@keyframes blink{50%{opacity:0}}
+.meta-strip{margin-top:64px;border-top:1px solid var(--border);border-bottom:1px solid var(--border);display:grid;grid-template-columns:repeat(6,1fr)}
+.meta-strip li{list-style:none;padding:16px 18px;border-right:1px solid var(--border);font-family:var(--mono);font-size:12.5px;color:var(--muted)}
+.meta-strip li:last-child{border-right:0}
+.meta-strip li b{display:block;color:var(--text);font-weight:500;font-size:13.5px;margin-bottom:2px}
+.meta-strip{padding:0;margin-left:0;margin-right:0}
+
+/* pipeline viz */
+.pipe{position:relative;border:1px solid var(--border);border-radius:var(--r);background:linear-gradient(180deg,rgba(12,16,23,.9),rgba(7,9,13,.9));padding:18px 18px 0;overflow:hidden}
+.pipe-top{display:flex;justify-content:space-between;font-family:var(--mono);font-size:11px;color:var(--dim);margin-bottom:10px;gap:8px}
+.pipe-top .live{color:var(--accent)}
+.pipe-body{position:relative;display:grid;grid-template-columns:minmax(0,1fr);gap:8px;padding:4px 0 18px}
+.pipe canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.stage{--tx:0px;--ty:0px;position:relative;z-index:1;display:grid;grid-template-columns:30px 1fr auto;gap:12px;align-items:center;padding:10px 14px;border:1px solid var(--border);border-radius:4px;background:rgba(17,24,33,.82);cursor:pointer;text-align:left;width:calc(100% - 80px);transform:translate(var(--tx),var(--ty));transition:border-color .25s,background .25s,opacity .5s,transform .35s cubic-bezier(.2,.7,.2,1)}
+.stage:nth-child(even){margin-left:80px}
+.stage .n{font-family:var(--mono);font-size:11px;color:var(--dim)}
+.stage .t{font-size:14.5px;font-weight:500}
+.stage .t small{display:block;font-family:var(--mono);font-size:10.5px;color:var(--dim);font-weight:400;letter-spacing:.02em}
+.stage .led{width:7px;height:7px;border-radius:50%;background:#2a3644;transition:background .3s,box-shadow .3s}
+.stage.on .led{background:var(--accent);box-shadow:0 0 10px var(--accent)}
+.stage.hot{border-color:rgba(115,230,181,.55);background:rgba(115,230,181,.07)}
+.stage.pre{opacity:0;transform:translate(var(--tx),calc(var(--ty) + 10px))}
+.pipe-desc{position:relative;z-index:1;border-top:1px solid var(--border);margin:0 -18px;padding:14px 18px;min-height:86px;font-size:13.5px;color:var(--muted);background:rgba(7,9,13,.8)}
+.pipe-desc b{color:var(--text);font-weight:500;display:block;font-size:14px;margin-bottom:2px}
+.pipe-desc code{color:var(--accent2);font-size:12px}
+
+/* ---------- why ---------- */
+.why-list{display:grid;gap:0;border-top:1px solid var(--border)}
+.why-item{display:grid;grid-template-columns:120px minmax(0,1fr) minmax(0,420px);gap:40px;padding:48px 0;border-bottom:1px solid var(--border);align-items:start}
+.why-item .num{font-family:var(--mono);font-size:56px;font-weight:500;color:transparent;-webkit-text-stroke:1px rgba(255,255,255,.22);line-height:1}
+.why-item h3{font-size:clamp(24px,2.4vw,32px);margin-bottom:16px}
+.why-item p{color:var(--muted)}
+.why-item .chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:14px}
+.why-fig{border:1px solid var(--border);border-radius:var(--r);background:var(--bg2);padding:16px}
+.why-fig .cap{font-family:var(--mono);font-size:11px;color:var(--dim);margin-top:10px;display:flex;justify-content:space-between;gap:8px}
+.why-fig svg text{font-family:var(--mono)}
+@keyframes dashflow{to{stroke-dashoffset:-24}}
+.flow{stroke-dasharray:4 8;animation:dashflow 1.2s linear infinite}
+@keyframes copyMove{0%{transform:translateX(0);opacity:0}15%{opacity:1}85%{opacity:1}100%{transform:translateX(150px);opacity:0}}
+.copyblk{animation:copyMove 2.6s ease-in-out infinite}
+@keyframes lanePulse{0%,100%{opacity:.25}50%{opacity:1}}
+@keyframes scalarStep{0%{transform:translateX(0)}100%{transform:translateX(224px)}}
+@keyframes tokenUp{0%{transform:translateY(0);opacity:0}10%{opacity:1}90%{opacity:1}100%{transform:translateY(-168px);opacity:0}}
+
+/* ---------- architecture ---------- */
+.arch{display:grid;grid-template-columns:240px minmax(0,1fr);gap:48px;align-items:start}
+.rail{position:sticky;top:calc(var(--nav-h) + 32px)}
+.rail ol{list-style:none;margin:0;padding:0;border-left:1px solid var(--border)}
+.rail a{display:grid;grid-template-columns:28px 1fr;gap:8px;padding:12px 0 12px 18px;text-decoration:none;color:var(--muted);font-size:14.5px;position:relative;transition:color .25s}
+.rail a .k{font-family:var(--mono);font-size:11px;color:var(--dim);padding-top:3px}
+.rail a::before{content:"";position:absolute;left:-1px;top:0;bottom:0;width:1px;background:var(--accent);transform:scaleY(0);transform-origin:top;transition:transform .35s}
+.rail a.active{color:var(--text)}
+.rail a.active::before{transform:scaleY(1)}
+.rail a.active .k{color:var(--accent)}
+.rail .note{margin-top:22px;font-size:12.5px;color:var(--dim);line-height:1.55}
+.layers{min-width:0}
+.layer{padding-bottom:96px;margin-bottom:96px;border-bottom:1px dashed var(--border)}
+.layer:last-child{border-bottom:0;margin-bottom:0;padding-bottom:0}
+.layer-h{display:flex;align-items:baseline;gap:16px;margin-bottom:14px;flex-wrap:wrap}
+.layer-h .k{font-family:var(--mono);color:var(--accent);font-size:13px}
+.layer-h h3{font-size:clamp(26px,2.6vw,34px)}
+.layer>p{color:var(--muted);max-width:70ch}
+.mods{display:flex;flex-wrap:wrap;gap:6px;margin:18px 0 28px}
+.mods code{font-size:12px;padding:4px 8px;border:1px solid var(--border);border-radius:3px;color:var(--accent2);background:rgba(103,183,255,.04)}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px}
+.info{font-size:13.5px;color:var(--muted);min-height:130px}
+.info h4{color:var(--text);margin-bottom:8px;font-size:15px}
+.info dl{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;margin:0;font-family:var(--mono);font-size:12px}
+.info dt{color:var(--dim)}.info dd{margin:0;color:var(--text);word-break:break-word}
+.seg{display:inline-flex;border:1px solid var(--border2);border-radius:4px;overflow:hidden;flex-wrap:wrap}
+.seg button{background:none;border:0;border-right:1px solid var(--border);padding:6px 11px;font-family:var(--mono);font-size:12px;color:var(--muted);cursor:pointer}
+.seg button:last-child{border-right:0}
+.seg button[aria-pressed="true"],.seg button[aria-selected="true"]{background:var(--a-soft);color:var(--accent)}
+
+/* matrices */
+.mm{display:flex;align-items:center;gap:14px;flex-wrap:wrap;justify-content:center;padding:10px 0}
+.mx{display:flex;flex-direction:column;align-items:center;gap:6px}
+.mx .lbl{font-family:var(--mono);font-size:11px;color:var(--muted)}
+.cells{display:grid;gap:3px}
+.cell{width:18px;height:18px;border:1px solid rgba(255,255,255,.1);background:rgba(255,255,255,.02);border-radius:2px;transition:background .15s,border-color .15s;padding:0}
+.cell.r{background:rgba(103,183,255,.35);border-color:var(--accent2)}
+.cell.c{background:rgba(115,230,181,.35);border-color:var(--accent)}
+.cell.x{background:var(--accent);border-color:var(--accent)}
+.op{font-family:var(--mono);color:var(--dim);font-size:18px}
+.mem{display:flex;flex-wrap:wrap;gap:2px;margin-top:10px}
+.mem i{width:calc((100% - 46px)/24);min-width:9px;aspect-ratio:1;border:1px solid rgba(255,255,255,.1);border-radius:1px;font-style:normal;font-family:var(--mono);font-size:8px;display:grid;place-items:center;color:var(--dim);transition:background .15s}
+.mem i.in{background:rgba(103,183,255,.18);border-color:rgba(103,183,255,.45);color:var(--text)}
+.mem i.x{background:var(--accent);color:#04110b}
+.tv-grid .cell{width:26px;height:26px;font-family:var(--mono);font-size:9px;color:var(--dim);display:grid;place-items:center;cursor:default}
+.qrow{display:flex;gap:3px;margin-top:8px}
+.qrow span{flex:1;height:22px;border:1px solid rgba(103,183,255,.3);border-radius:2px;position:relative;background:repeating-linear-gradient(90deg,rgba(103,183,255,.12) 0 2px,transparent 2px 5px)}
+.qrow span::before{content:"";position:absolute;left:0;top:0;bottom:0;width:5px;background:var(--warn);opacity:.8}
+
+/* gguf */
+.fbar{display:flex;height:58px;border:1px solid var(--border2);border-radius:4px;overflow:hidden}
+.fbar button{border:0;border-right:1px solid var(--border2);background:rgba(255,255,255,.02);padding:0 8px;font-family:var(--mono);font-size:11px;color:var(--muted);cursor:pointer;text-align:left;display:flex;flex-direction:column;justify-content:center;gap:2px;overflow:hidden;transition:background .2s,color .2s;min-width:0}
+.fbar button:last-child{border-right:0}
+.fbar button small{color:var(--dim);font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fbar button.sel,.fbar button:hover{background:var(--b-soft);color:var(--text)}
+.fbar .data{background:repeating-linear-gradient(90deg,rgba(115,230,181,.06) 0 22px,rgba(115,230,181,.02) 22px 44px)}
+.fbar .pad{background:repeating-linear-gradient(45deg,rgba(255,255,255,.04) 0 3px,transparent 3px 7px)}
+.steps{display:flex;gap:0;margin:18px 0;flex-wrap:wrap}
+.steps span{font-family:var(--mono);font-size:11.5px;padding:7px 12px;border:1px solid var(--border);margin-right:-1px;color:var(--dim);transition:color .3s,background .3s,border-color .3s;position:relative}
+.steps span.on{color:var(--accent);border-color:rgba(115,230,181,.5);background:var(--a-soft);z-index:1}
+.vmap svg{width:100%;height:auto}
+.vmap text{font-family:var(--mono)}
+
+/* transformer block */
+.tb{display:flex;flex-direction:column;align-items:stretch;gap:0;position:relative;padding-right:56px}
+.tb .node{display:block;width:100%;text-align:left;border:1px solid var(--border2);background:var(--surface);border-radius:4px;padding:10px 14px;cursor:pointer;font-size:14px;transition:border-color .2s,background .2s;position:relative;z-index:1}
+.tb .node small{display:block;font-family:var(--mono);font-size:10.5px;color:var(--dim)}
+.tb .node:hover,.tb .node.sel{border-color:var(--accent);background:rgba(115,230,181,.06)}
+.tb .node.res{border-style:dashed;background:transparent;text-align:center;padding:6px}
+.tb .conn{height:16px;width:1px;background:var(--border2);margin-left:22px;position:relative;overflow:hidden}
+.tb .conn::after{content:"";position:absolute;left:-1px;width:3px;height:6px;background:var(--accent);top:-6px;animation:drip 1.6s linear infinite}
+@keyframes drip{to{top:16px}}
+.attn{border:1px solid rgba(103,183,255,.35);border-radius:4px;padding:10px;background:rgba(103,183,255,.03);position:relative;z-index:1}
+.attn>.lab{font-family:var(--mono);font-size:10.5px;color:var(--accent2);margin-bottom:8px;display:block}
+.attn .subs{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.attn .subs .node{font-size:12.5px;padding:7px 9px}
+.attn .subs .node.rope{border-color:rgba(115,230,181,.6);box-shadow:0 0 0 1px rgba(115,230,181,.15) inset}
+.skip-line{position:absolute;right:16px;width:24px;border:1px dashed rgba(115,230,181,.45);border-left:0;border-radius:0 6px 6px 0}
+.skip-line span{position:absolute;right:-30px;top:50%;transform:translateY(-50%) rotate(90deg);font-family:var(--mono);font-size:9.5px;color:var(--dim);white-space:nowrap}
+.detail dl{grid-template-columns:110px 1fr}
+.detail dd{font-family:var(--sans);font-size:13.5px;color:var(--muted)}
+.detail dd code{color:var(--accent2);font-family:var(--mono);font-size:12px}
+
+/* model stack */
+.stack{display:flex;flex-direction:column;gap:5px}
+.stack .s{display:flex;align-items:center;justify-content:space-between;gap:10px;font-family:var(--mono);font-size:12px;padding:8px 12px;border:1px solid var(--border);border-radius:3px;background:var(--surface);color:var(--muted)}
+.stack button.s{cursor:pointer;width:100%;transition:border-color .2s,transform .25s}
+.stack button.s:hover{border-color:var(--border2)}
+.stack button.s.sel{border-color:var(--accent);color:var(--text);transform:translateX(6px)}
+.stack .s.io{background:transparent;border-style:dashed}
+.stack .gap{font-family:var(--mono);font-size:11px;color:var(--dim);text-align:center;padding:2px}
+.blk-svg text{font-family:var(--mono)}
+.res-flow{stroke-dasharray:6 6;animation:dashflow 1s linear infinite}
+
+/* runtime loop + kv */
+.loop{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:22px}
+.loop span{font-family:var(--mono);font-size:11.5px;padding:6px 10px;border:1px solid var(--border);border-radius:3px;color:var(--muted);transition:all .3s}
+.loop span.on{color:#04110b;background:var(--accent);border-color:var(--accent)}
+.loop i{font-style:normal;color:var(--dim);font-family:var(--mono);font-size:11px}
+.kv{overflow-x:auto}
+.kv-grid{display:grid;gap:4px;min-width:520px}
+.kv-row{display:grid;grid-template-columns:64px repeat(12,1fr);gap:4px;align-items:center}
+.kv-row .h{font-family:var(--mono);font-size:10.5px;color:var(--dim)}
+.kv-c{height:26px;border:1px solid var(--border);border-radius:2px;font-family:var(--mono);font-size:9.5px;display:grid;place-items:center;color:var(--dim);transition:background .3s,border-color .3s,color .3s}
+.kv-c.tok{background:var(--surface);color:var(--text)}
+.kv-c.new{background:var(--accent);border-color:var(--accent);color:#04110b}
+.kv-c.cached{background:rgba(103,183,255,.16);border-color:rgba(103,183,255,.5);color:var(--accent2)}
+.kv-c.att{box-shadow:0 0 0 1px var(--warn) inset}
+.kv-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:1px;background:var(--border);border:1px solid var(--border);margin-top:16px;border-radius:4px;overflow:hidden}
+.kv-stats div{background:var(--bg2);padding:10px 12px;font-family:var(--mono);font-size:11px;color:var(--dim)}
+.kv-stats b{display:block;color:var(--text);font-size:15px;font-weight:500}
+
+/* ---------- demo ---------- */
+.sim-banner{display:flex;align-items:center;gap:10px;padding:10px 16px;border:1px solid rgba(245,194,107,.35);background:rgba(245,194,107,.05);color:var(--warn);font-family:var(--mono);font-size:12.5px;border-radius:4px;margin-bottom:16px}
+.sim-banner::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--warn);flex:none}
+.play{display:grid;grid-template-columns:300px minmax(0,1fr) 300px;gap:1px;background:var(--border);border:1px solid var(--border);border-radius:var(--r);overflow:hidden}
+.play>div{background:var(--bg2);padding:20px;min-width:0}
+.play h4{font-family:var(--mono);font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--dim);font-weight:500;margin-bottom:14px}
+.field{margin-bottom:16px}
+.field label{display:flex;justify-content:space-between;font-family:var(--mono);font-size:11.5px;color:var(--muted);margin-bottom:6px}
+.field label output{color:var(--accent)}
+textarea,select,.inp{width:100%;background:var(--bg);border:1px solid var(--border2);border-radius:4px;padding:10px;font-size:14px;resize:vertical}
+select{font-family:var(--mono);font-size:12px}
+textarea:focus,select:focus,.inp:focus{border-color:var(--accent);outline:none}
+input[type=range]{width:100%;accent-color:var(--accent)}
+.ctrls{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}
+.ctrls .btn{padding:8px 13px;font-size:13px}
+.out-tpl{font-family:var(--mono);font-size:11.5px;color:var(--dim);border:1px dashed var(--border);padding:10px;border-radius:4px;white-space:pre-wrap;word-break:break-word;margin-bottom:14px;min-height:42px}
+.out-tpl .sp{color:var(--accent2)}
+.toks{display:flex;flex-wrap:wrap;gap:4px;min-height:34px;margin-bottom:16px}
+.tk{font-family:var(--mono);font-size:11.5px;padding:3px 6px;border:1px solid var(--border2);border-radius:3px;background:var(--surface);animation:tkIn .35s cubic-bezier(.2,.7,.2,1) both;white-space:pre}
+.tk.ctrl{color:var(--accent2);border-color:rgba(103,183,255,.4)}
+.tk.gen{border-color:rgba(115,230,181,.5);color:var(--accent)}
+.tk.cur{background:var(--accent);color:#04110b}
+@keyframes tkIn{from{opacity:0;transform:translateY(6px) scale(.9)}to{opacity:1;transform:none}}
+.gen-out{font-size:15.5px;line-height:1.7;min-height:120px;border-top:1px solid var(--border);padding-top:14px}
+.gen-out .caret{display:inline-block;width:8px;height:16px;background:var(--accent);vertical-align:-3px;margin-left:2px;animation:blink 1s steps(1) infinite}
+.stage-list{list-style:none;margin:0 0 16px;padding:0;display:grid;gap:4px}
+.stage-list li{display:flex;align-items:center;gap:10px;font-family:var(--mono);font-size:12px;color:var(--dim);padding:5px 8px;border-radius:3px;transition:background .25s,color .25s}
+.stage-list li::before{content:"";width:6px;height:6px;border-radius:50%;background:#2a3644;flex:none;transition:background .25s}
+.stage-list li.done{color:var(--muted)}
+.stage-list li.done::before{background:var(--accent2)}
+.stage-list li.on{background:var(--a-soft);color:var(--text)}
+.stage-list li.on::before{background:var(--accent);box-shadow:0 0 8px var(--accent)}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:1px;background:var(--border);border:1px solid var(--border);border-radius:4px;overflow:hidden;margin-bottom:14px}
+.stats div{background:var(--bg);padding:9px 10px;font-family:var(--mono);font-size:10.5px;color:var(--dim)}
+.stats b{display:block;color:var(--text);font-size:16px;font-weight:500}
+.phase{display:inline-block;font-family:var(--mono);font-size:11px;padding:3px 8px;border-radius:3px;border:1px solid var(--border2);color:var(--dim)}
+.phase.prefill{color:var(--accent2);border-color:var(--accent2)}
+.phase.decode{color:var(--accent);border-color:var(--accent)}
+.bar{height:8px;background:var(--bg);border:1px solid var(--border);border-radius:2px;overflow:hidden}
+.bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--accent2),var(--accent));transition:width .3s}
+.layers-sweep{display:grid;grid-template-columns:repeat(16,1fr);gap:2px;margin-top:6px}
+.layers-sweep i{height:16px;background:var(--bg);border:1px solid var(--border);border-radius:1px;transition:background .12s}
+.layers-sweep i.on{background:var(--accent)}
+.sampler-chain{display:flex;flex-wrap:wrap;gap:3px;margin-top:6px}
+.sampler-chain span{font-family:var(--mono);font-size:10px;padding:2px 5px;border:1px solid var(--border);border-radius:2px;color:var(--dim);transition:all .2s}
+.sampler-chain span.on{color:#04110b;background:var(--accent);border-color:var(--accent)}
+.explain{font-size:13.5px;color:var(--muted);border-left:2px solid var(--accent);padding:4px 0 4px 12px;margin-top:14px;min-height:64px}
+.lbl-sm{font-family:var(--mono);font-size:10.5px;color:var(--dim);margin:12px 0 4px;display:flex;justify-content:space-between}
+
+/* ---------- performance ---------- */
+.perf-tabs{display:flex;gap:0;border-bottom:1px solid var(--border);margin-bottom:28px;overflow-x:auto}
+.perf-tabs button{background:none;border:0;border-bottom:2px solid transparent;padding:14px 20px 12px;cursor:pointer;color:var(--muted);font-size:15px;text-align:left;white-space:nowrap}
+.perf-tabs button small{display:block;font-family:var(--mono);font-size:10.5px;color:var(--dim)}
+.perf-tabs button[aria-selected="true"]{color:var(--text);border-bottom-color:var(--accent)}
+.perf-pane{display:grid;grid-template-columns:minmax(0,.8fr) minmax(0,1.2fr);gap:40px;align-items:start}
+.perf-pane[hidden]{display:none}
+.perf-pane h3{font-size:clamp(24px,2.4vw,30px);margin-bottom:14px}
+.perf-pane .txt p{color:var(--muted)}
+.caveat{font-size:12.5px;color:var(--dim);border:1px solid var(--border);border-radius:4px;padding:10px 12px;margin-top:16px;font-family:var(--mono);line-height:1.6}
+.caveat b{color:var(--warn);font-weight:500}
+.pages{display:grid;grid-template-columns:repeat(16,1fr);gap:3px}
+.pages i{aspect-ratio:1;border:1px solid var(--border);border-radius:2px;transition:background .25s,border-color .25s}
+.pages i.res{background:rgba(103,183,255,.35);border-color:var(--accent2)}
+.pages i.flt{background:var(--warn);border-color:var(--warn)}
+.pages i.hit{background:var(--accent);border-color:var(--accent)}
+.pages i.cp{background:rgba(243,139,139,.35);border-color:var(--bad)}
+.mrow{margin-bottom:16px}
+.mrow .lbl-sm{margin-top:0}
+.legend{display:flex;flex-wrap:wrap;gap:14px;font-family:var(--mono);font-size:10.5px;color:var(--dim);margin-top:10px}
+.legend i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:5px;vertical-align:-1px}
+.simd .reg{display:grid;grid-template-columns:70px repeat(8,1fr);gap:4px;align-items:center;margin-bottom:5px}
+.simd .reg>span:first-child{font-family:var(--mono);font-size:11px;color:var(--muted)}
+.lane{height:32px;border:1px solid var(--border);border-radius:2px;font-family:var(--mono);font-size:10.5px;display:grid;place-items:center;color:var(--dim);transition:background .2s,color .2s,border-color .2s}
+.lane.on{background:rgba(115,230,181,.18);border-color:var(--accent);color:var(--text)}
+.lane.half{border-style:dashed}
+.lane.out{background:var(--accent);color:#04110b;border-color:var(--accent)}
+.instr{font-family:var(--mono);font-size:12px;padding:8px 10px;border:1px solid var(--border);border-radius:3px;background:var(--bg);margin:10px 0;color:var(--accent2);min-height:36px}
+.counter-row{display:flex;gap:20px;font-family:var(--mono);font-size:11px;color:var(--dim);margin-top:10px;flex-wrap:wrap}
+.counter-row b{color:var(--text);font-size:14px;font-weight:500}
+.qblock{display:flex;height:54px;border:1px solid var(--border2);border-radius:3px;overflow:hidden;margin:6px 0 4px}
+.qblock span{display:flex;align-items:center;justify-content:center;font-family:var(--mono);font-size:10px;color:var(--text);border-right:1px solid rgba(0,0,0,.4);overflow:hidden;text-align:center;line-height:1.2;padding:0 2px;transition:flex-grow .5s cubic-bezier(.2,.7,.2,1)}
+.qblock span:last-child{border-right:0}
+.qbits{margin-top:18px}
+.qbits .row{display:grid;grid-template-columns:56px 1fr 86px;gap:10px;align-items:center;margin-bottom:6px;font-family:var(--mono);font-size:11.5px;color:var(--muted);cursor:pointer;background:none;border:0;padding:2px 0;width:100%;text-align:left}
+.qbits .row .tr{height:12px;background:var(--bg);border:1px solid var(--border);border-radius:2px;overflow:hidden}
+.qbits .row .tr i{display:block;height:100%;background:var(--accent2);transition:width .6s cubic-bezier(.2,.7,.2,1)}
+.qbits .row.sel{color:var(--text)}
+.qbits .row.sel .tr i{background:var(--accent)}
+.formula{font-family:var(--mono);font-size:12.5px;padding:10px 12px;background:var(--bg);border:1px solid var(--border);border-radius:3px;color:var(--accent);margin-top:12px;overflow-x:auto;white-space:nowrap}
+.omp canvas{width:100%;height:300px;border:1px solid var(--border);border-radius:4px;background:var(--bg)}
+.omp-ctl{display:flex;gap:18px;align-items:center;flex-wrap:wrap;margin-bottom:12px;font-family:var(--mono);font-size:12px;color:var(--muted)}
+.omp-ctl input[type=range]{width:160px}
+
+/* ---------- models ---------- */
+.tbl-wrap{overflow-x:auto;border:1px solid var(--border);border-radius:var(--r)}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{padding:12px 16px;border-bottom:1px solid var(--border);text-align:left;vertical-align:top}
+th{font-family:var(--mono);font-size:11px;font-weight:500;letter-spacing:.08em;text-transform:uppercase;color:var(--dim);background:var(--bg2)}
+tr:last-child td{border-bottom:0}
+td code{font-size:12px;color:var(--accent2)}
+tbody tr{transition:background .2s}
+tbody tr:hover{background:rgba(255,255,255,.02)}
+.chk{color:var(--accent);font-family:var(--mono)}
+.models-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:24px}
+.note{font-size:13px;color:var(--dim);margin-top:14px;max-width:80ch}
+
+/* ---------- cli ---------- */
+.cli{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,.75fr);gap:24px;align-items:start}
+.term{background:#05070A;border:1px solid var(--border2);border-radius:var(--r);overflow:hidden;box-shadow:0 30px 80px -40px rgba(0,0,0,.8)}
+.term-b{height:440px;overflow-y:auto;padding:16px;font-family:var(--mono);font-size:12.5px;line-height:1.65;white-space:pre-wrap;word-break:break-word;cursor:text}
+.term-b .err{color:var(--bad)}.term-b .dim{color:var(--dim)}.term-b .acc{color:var(--accent)}.term-b .acc2{color:var(--accent2)}.term-b .wrn{color:var(--warn)}
+.term-in{display:flex;align-items:center;gap:8px;border-top:1px solid var(--border);padding:10px 16px;font-family:var(--mono);font-size:12.5px}
+.term-in span{color:var(--accent);white-space:nowrap}
+.term-in input{flex:1;background:none;border:0;outline:none;font-family:var(--mono);font-size:12.5px;min-width:0}
+.cmd-list{display:grid;gap:8px}
+.cmd{border:1px solid var(--border);border-radius:4px;background:var(--bg2);transition:border-color .2s}
+.cmd:hover{border-color:var(--border2)}
+.cmd .top{display:flex;justify-content:space-between;align-items:center;padding:8px 12px 0;font-size:12.5px;color:var(--muted)}
+.cmd code{display:block;padding:6px 12px 10px;font-size:11.5px;color:var(--text);word-break:break-all}
+.cmd .acts{display:flex;gap:4px}
+.mini{background:none;border:1px solid var(--border2);border-radius:3px;font-family:var(--mono);font-size:10.5px;padding:2px 7px;cursor:pointer;color:var(--muted)}
+.mini:hover{color:var(--text);border-color:var(--accent)}
+.mini.done{color:var(--accent);border-color:var(--accent)}
+.flags{margin-top:28px}
+.flags td:first-child{white-space:nowrap}
+.flags td{font-size:13px;padding:8px 14px}
+
+/* ---------- bench / tests ---------- */
+.bench-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:24px;margin-bottom:72px}
+.bench .flow-d{display:flex;flex-direction:column;gap:6px;margin:14px 0}
+.bench .flow-d button{display:grid;grid-template-columns:22px 1fr;gap:8px;text-align:left;padding:8px 10px;border:1px solid var(--border);border-radius:3px;background:var(--bg);cursor:pointer;font-size:13px;color:var(--muted);transition:border-color .2s,color .2s}
+.bench .flow-d button .k{font-family:var(--mono);font-size:10.5px;color:var(--dim);padding-top:2px}
+.bench .flow-d button.sel{border-color:var(--accent);color:var(--text)}
+.bench .flow-d button.sel .k{color:var(--accent)}
+.bench pre{margin:0;font-size:11.5px;line-height:1.6;background:var(--bg);border:1px solid var(--border);border-radius:3px;padding:12px;overflow-x:auto;color:var(--muted)}
+.bench pre .slot{color:var(--warn)}
+.slot-box{border:1px dashed rgba(245,194,107,.4);border-radius:4px;padding:14px;margin-top:12px;font-size:13px;color:var(--muted)}
+.slot-box b{color:var(--warn);font-family:var(--mono);font-size:11px;font-weight:500;letter-spacing:.06em;text-transform:uppercase;display:block;margin-bottom:4px}
+.cov{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1px;background:var(--border);border:1px solid var(--border);border-radius:var(--r);overflow:hidden}
+.cov-c{background:var(--bg2);padding:18px;min-width:0;transition:background .25s}
+.cov-c:hover{background:var(--surface)}
+.cov-c h4{font-size:15px;margin-bottom:2px}
+.cov-c .f{font-family:var(--mono);font-size:11px;color:var(--accent2);margin-bottom:10px;display:block}
+.cov-c ul{list-style:none;margin:0;padding:0;font-family:var(--mono);font-size:11px;color:var(--muted);display:grid;gap:3px}
+.cov-c li{display:flex;gap:6px;word-break:break-word}
+.cov-c li::before{content:"✓";color:var(--accent);flex:none}
+.cov-c .p{font-size:10px;color:var(--dim)}
+.cov-c.gap{background:repeating-linear-gradient(45deg,rgba(255,255,255,.015) 0 6px,transparent 6px 12px),var(--bg2)}
+.cov-c.gap li::before{content:"—";color:var(--dim)}
+.quote{border-left:2px solid var(--accent2);padding:6px 0 6px 16px;color:var(--muted);font-size:14.5px;margin:0}
+.quote cite{display:block;font-style:normal;font-family:var(--mono);font-size:11px;color:var(--dim);margin-top:6px}
+
+/* ---------- install ---------- */
+.req{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1fr);gap:1px;background:var(--border);border:1px solid var(--border);border-radius:var(--r);overflow:hidden;margin-bottom:40px}
+.req>div{background:var(--bg2);padding:22px}
+.req h4{font-family:var(--mono);font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--accent);font-weight:500;margin-bottom:12px}
+.req ul{margin:0;padding:0;list-style:none;display:grid;gap:8px;font-size:14px;color:var(--muted)}
+.req li b{color:var(--text);font-weight:500}
+.code{border:1px solid var(--border);border-radius:var(--r);background:#05070A;margin-bottom:16px;overflow:hidden}
+.code-h{display:flex;justify-content:space-between;align-items:center;padding:8px 12px 8px 16px;border-bottom:1px solid var(--border);font-family:var(--mono);font-size:11.5px;color:var(--dim);gap:8px;flex-wrap:wrap}
+.code pre{margin:0;padding:14px 16px;overflow-x:auto;font-size:13px;line-height:1.7}
+.code .c{color:var(--dim)}.code .k{color:var(--accent)}.code .s{color:#F5C26B}.code .f{color:var(--accent2)}
+.steps-doc{counter-reset:st;display:grid;gap:28px}
+.step-doc{display:grid;grid-template-columns:44px minmax(0,1fr);gap:16px}
+.step-doc::before{counter-increment:st;content:counter(st,decimal-leading-zero);font-family:var(--mono);font-size:13px;color:var(--accent);border:1px solid var(--border2);height:32px;display:grid;place-items:center;border-radius:3px}
+.step-doc h4{font-size:17px;margin:4px 0 6px}
+.step-doc p{color:var(--muted);font-size:14px}
+.tabs-row{display:flex;gap:6px}
+
+/* ---------- roadmap ---------- */
+.road{overflow-x:auto;padding-bottom:12px;scrollbar-color:var(--border2) transparent}
+.road-track{display:grid;grid-auto-flow:column;grid-auto-columns:236px;width:max-content;position:relative}
+.road-track::before{content:"";position:absolute;left:0;right:0;top:15px;height:1px;background:linear-gradient(90deg,var(--accent) 0 var(--split,60%),rgba(196,181,253,.5) var(--split,60%))}
+.ms{padding:0 18px 0 0;position:relative}
+.ms .dot{width:11px;height:11px;border-radius:50%;background:var(--bg);border:2px solid var(--accent);margin:10px 0 18px;position:relative;z-index:1}
+.ms.prop .dot{border-color:#c4b5fd;border-style:dashed}
+.ms h4{font-size:15.5px;margin-bottom:6px}
+.ms p{font-size:13px;color:var(--muted);margin:0 0 8px}
+.road-groups{display:flex;gap:16px;margin-bottom:22px;flex-wrap:wrap}
+
+/* ---------- footer ---------- */
+.cta-end{padding:120px 0;text-align:left;border-top:1px solid var(--border)}
+.cta-end h2{max-width:18ch}
+footer{border-top:1px solid var(--border);padding:32px 0 48px;font-size:13px;color:var(--dim)}
+footer .wrap{display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap}
+footer a{color:var(--muted);text-decoration:none;margin-right:18px}
+footer a:hover{color:var(--text)}
+
+/* tilt cards */
+.tilt{transform-style:preserve-3d;transition:transform .4s cubic-bezier(.2,.7,.2,1)}
+/* dynamic border spotlight */
+.spot{--px:50%;--py:50%}
+.spot::after{content:"";position:absolute;inset:-1px;border-radius:inherit;pointer-events:none;padding:1px;background:radial-gradient(260px circle at var(--px) var(--py),rgba(115,230,181,.5),transparent 60%);-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude;opacity:0;transition:opacity .3s}
+.spot:hover::after{opacity:1}
+
+/* ---------- responsive ---------- */
+@media (max-width:1180px){
+  .nav-links a{padding:6px 7px;font-size:13px}
+  .play{grid-template-columns:260px minmax(0,1fr)}
+  .play>.right{grid-column:1/-1;display:grid;grid-template-columns:1fr 1fr;gap:20px}
+  .play>.right h4{grid-column:1/-1;margin-bottom:0}
+}
+@media (max-width:1024px){
+  .wrap{padding:0 24px}
+  .nav-links{display:none;position:absolute;top:var(--nav-h);left:0;right:0;flex-direction:column;background:rgba(7,9,13,.98);border-bottom:1px solid var(--border);padding:8px 16px 16px}
+  .nav-links.open{display:flex}
+  .nav-links a{padding:10px 8px;font-size:15px}
+  .nav-links a.active::after{display:none}
+  .nav-links a.active{color:var(--accent)}
+  .menu-btn{display:block;margin-left:auto}
+  .nav .wrap{gap:12px}
+  .nav-cta .btn.gh span{display:none}
+  .hero-grid{grid-template-columns:minmax(0,1fr);gap:48px}
+  .meta-strip{grid-template-columns:repeat(3,1fr)}
+  .meta-strip li:nth-child(3){border-right:0}
+  .meta-strip li:nth-child(-n+3){border-bottom:1px solid var(--border)}
+  .sec-head{grid-template-columns:minmax(0,1fr);gap:20px}
+  .sec-index{max-width:200px}
+  .why-item{grid-template-columns:80px minmax(0,1fr);gap:24px}
+  .why-item .why-fig{grid-column:2}
+  .arch{grid-template-columns:minmax(0,1fr)}
+  .rail{position:sticky;top:var(--nav-h);z-index:5;background:rgba(7,9,13,.95);margin:0 -24px;padding:0 24px;border-bottom:1px solid var(--border)}
+  .rail ol{display:flex;border-left:0;overflow-x:auto}
+  .rail a{grid-template-columns:auto auto;padding:12px 12px;white-space:nowrap;font-size:13px}
+  .rail a::before{left:0;right:0;top:auto;bottom:0;width:auto;height:2px;transform:scaleX(0);transform-origin:left}
+  .rail a.active::before{transform:scaleX(1)}
+  .rail .note{display:none}
+  .perf-pane{grid-template-columns:minmax(0,1fr);gap:28px}
+  .cli{grid-template-columns:minmax(0,1fr)}
+  .cov{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .req{grid-template-columns:minmax(0,1fr)}
+}
+@media (max-width:768px){
+  section{padding:84px 0}
+  .two,.bench-grid,.models-grid{grid-template-columns:minmax(0,1fr)}
+  .play{grid-template-columns:minmax(0,1fr)}
+  .play>.right{grid-template-columns:minmax(0,1fr)}
+  .stage{width:calc(100% - 36px)}
+  .stage:nth-child(even){margin-left:36px}
+  .kv-stats{grid-template-columns:minmax(0,1fr)}
+}
+@media (max-width:560px){
+  .wrap{padding:0 16px}
+  .rail{margin:0 -16px;padding:0 16px}
+  .hero{padding-top:calc(var(--nav-h) + 40px)}
+  .meta-strip{grid-template-columns:1fr 1fr}
+  .meta-strip li{border-right:1px solid var(--border)!important;border-bottom:1px solid var(--border)}
+  .meta-strip li:nth-child(2n){border-right:0!important}
+  .why-item{grid-template-columns:minmax(0,1fr);gap:14px;padding:36px 0}
+  .why-item .num{font-size:40px}
+  .why-item .why-fig{grid-column:auto}
+  .cov{grid-template-columns:minmax(0,1fr)}
+  .nav-cta .btn.install{display:none}
+  .attn .subs{grid-template-columns:1fr 1fr}
+  .tb{padding-right:44px}
+  .cell{width:14px;height:14px}
+  .tv-grid .cell{width:22px;height:22px}
+  .term-b{height:380px;font-size:11.5px}
+  .step-doc{grid-template-columns:minmax(0,1fr);gap:8px}
+  .step-doc::before{width:44px}
+  .fbar button small{display:none}
+  .tag{white-space:normal}
+}
+@media (prefers-reduced-motion:reduce){
+  html{scroll-behavior:auto}
+  *,*::before,*::after{animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important}
+  .rv,.split .w>span{opacity:1!important;transform:none!important}
+  .flow,.copyblk,.res-flow,.tb .conn::after{animation:none!important}
+}
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<div class="grid-bg" aria-hidden="true"></div>
+
+<header class="nav" id="nav">
+  <div class="wrap">
+    <a class="brand" href="#overview" aria-label="Turbo.cpp home"><span class="brand-mark" aria-hidden="true"><i></i></span><span>Turbo<b>.cpp</b></span></a>
+    <button class="menu-btn" id="menuBtn" aria-expanded="false" aria-controls="navLinks">MENU</button>
+    <ul class="nav-links" id="navLinks">
+      <li><a href="#overview">Overview</a></li>
+      <li><a href="#why">Why Turbo.cpp</a></li>
+      <li><a href="#architecture">Architecture</a></li>
+      <li><a href="#demo">Inference Demo</a></li>
+      <li><a href="#performance">Performance</a></li>
+      <li><a href="#models">Models</a></li>
+      <li><a href="#benchmarks">Benchmarks</a></li>
+      <li><a href="#docs">Documentation</a></li>
+    </ul>
+    <div class="nav-cta">
+      <a class="btn sm gh" href="https://github.com/rithvik-708/turbo.cpp" target="_blank" rel="noopener"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg><span>GitHub</span></a>
+      <a class="btn sm primary install" href="#docs">Install</a>
+    </div>
+  </div>
+</header>
+
+<main id="main">
+
+<!-- ================= HERO ================= -->
+<section class="hero" id="overview" aria-labelledby="hero-title">
+  <div class="wrap">
+    <div class="hero-grid">
+      <div>
+        <div class="eyebrow rv">Open source<span class="sep">/</span>C++20<span class="sep">/</span>LLM inference</div>
+        <h1 id="hero-title" class="split">Run language models closer to <em>the metal.</em></h1>
+        <p class="alt rv rv-d1">// An LLM inference engine. Built from the ground up in C++.</p>
+        <p class="lead rv rv-d2">Turbo.cpp is a lightweight, zero-dependency C++20 inference engine for LLaMA-family GGUF models, built around memory-mapped weights, optimized CPU kernels, and a custom Transformer runtime.</p>
+        <div class="hero-ctas rv rv-d3">
+          <a class="btn primary magnetic" href="#architecture">Explore Architecture <span class="arr">→</span></a>
+          <a class="btn magnetic" href="https://github.com/rithvik-708/turbo.cpp" target="_blank" rel="noopener">View on GitHub <span class="arr">↗</span></a>
+          <a class="btn magnetic" href="#docs">Read Documentation</a>
+        </div>
+        <div class="boot" id="boot" aria-hidden="true"></div>
+      </div>
+
+      <div class="pipe rv" id="pipe" role="group" aria-label="Animated inference pipeline: select a stage for a description">
+        <div class="pipe-top"><span>turbo::pipeline</span><span class="live">● conceptual data flow</span></div>
+        <div class="pipe-body" id="pipeBody">
+          <canvas id="pipeCanvas" aria-hidden="true"></canvas>
+        </div>
+        <div class="pipe-desc" id="pipeDesc" aria-live="polite"><b>Hover or focus a stage</b>Each stage maps to a real module in the Turbo.cpp source tree.</div>
+      </div>
+    </div>
+
+    <ul class="meta-strip rv" aria-label="Verified project facts">
+      <li><b>C++20</b>CMAKE_CXX_STANDARD 20</li>
+      <li><b>Zero-dependency</b>runtime, no ML framework</li>
+      <li><b>GGUF v2 / v3</b>mmap-loaded</li>
+      <li><b>AVX2 / FMA / F16C</b>x86-64 kernels</li>
+      <li><b>OpenMP</b>multithreaded GEMM</li>
+      <li><b>MIT License</b>open source</li>
+    </ul>
+  </div>
+</section>
+
+<!-- ================= WHY ================= -->
+<section id="why" aria-labelledby="why-title">
+  <div class="wrap">
+    <div class="sec-head">
+      <div class="sec-index"><b>01</b>Why Turbo.cpp</div>
+      <div>
+        <h2 id="why-title" class="split">Understanding inference means understanding the entire stack.</h2>
+        <p class="lead rv">Running a language model locally isn't one problem. It's file I/O, memory bandwidth, vector arithmetic and a Transformer runtime, all tuned to each other. Turbo.cpp implements every one of those layers itself, without a framework to hide them.</p>
+      </div>
+    </div>
+
+    <div class="why-list">
+      <article class="why-item rv">
+        <div class="num">01</div>
+        <div>
+          <h3>Model loading overhead</h3>
+          <p>A quantized model file is often gigabytes. A naive loader <code class="i">read()</code>s it into a heap buffer, so the bytes pass through the OS page cache and get copied again into process memory, and the program waits for the whole file before it can start.</p>
+          <p>Turbo.cpp memory-maps the GGUF file (<code class="i">mmap</code> on POSIX, <code class="i">MapViewOfFile</code> on Windows) and binds tensor views straight to offsets inside the mapping. The weights are never copied into a second buffer.</p>
+          <div class="chips"><span class="tag">MmapFile</span><span class="tag">GGUFLoader</span><span class="tag">Storage (external ptr)</span></div>
+        </div>
+        <figure class="why-fig" aria-label="Diagram: heap copy versus memory mapping" style="margin:0">
+          <svg viewBox="0 0 360 150" role="img" aria-labelledby="f1t"><title id="f1t">read() copies every byte into a heap buffer; mmap exposes the page cache directly</title>
+            <text x="0" y="14" fill="#94A3B8" font-size="10">read() + heap copy</text>
+            <rect x="0" y="22" width="80" height="34" fill="none" stroke="rgba(255,255,255,.2)"/><text x="10" y="43" fill="#94A3B8" font-size="9">page cache</text>
+            <rect x="260" y="22" width="100" height="34" fill="rgba(243,139,139,.08)" stroke="#F38B8B" stroke-opacity=".6"/><text x="270" y="43" fill="#F38B8B" font-size="9">heap buffer</text>
+            <g class="copyblk"><rect x="90" y="31" width="16" height="16" fill="#F38B8B" opacity=".8"/></g>
+            <line x1="82" y1="39" x2="258" y2="39" stroke="rgba(255,255,255,.12)"/>
+            <text x="0" y="92" fill="#94A3B8" font-size="10">mmap() + tensor views</text>
+            <rect x="0" y="100" width="360" height="34" fill="rgba(103,183,255,.06)" stroke="#67B7FF" stroke-opacity=".6"/><text x="10" y="121" fill="#67B7FF" font-size="9">mapped file (shared with page cache)</text>
+            <path class="flow" d="M250 100 V84 M300 100 V84 M340 100 V84" stroke="#73E6B5" stroke-width="1.5"/>
+            <text x="236" y="80" fill="#73E6B5" font-size="9">Tensor views</text>
+          </svg>
+          <figcaption class="cap"><span>conceptual</span><span>1 mapping vs. 2 copies</span></figcaption>
+        </figure>
+      </article>
+
+      <article class="why-item rv">
+        <div class="num">02</div>
+        <div>
+          <h3>Memory bandwidth</h3>
+          <p>When decoding one token at a time, every weight matrix is streamed from memory once per token while each weight does only a couple of arithmetic operations. Speed then depends more on <em>how many bytes move</em> than on how many FLOPs the CPU can do.</p>
+          <p>Turbo.cpp's answers: strided tensor views so reshapes and transposes copy nothing, quantized weights that store fewer bits per value, and a row-wise quantized GEMM/GEMV that reads each weight row block by block straight from the mapping, so <strong>no weight matrix is dequantized to the heap</strong>.</p>
+          <div class="chips"><span class="tag">Tensor views</span><span class="tag">Quantized GEMM/GEMV</span><span class="tag">Memory-mapped weights</span></div>
+        </div>
+        <figure class="why-fig" style="margin:0" aria-label="Diagram: bits per weight by format">
+          <svg viewBox="0 0 360 150" role="img" aria-labelledby="f2t"><title id="f2t">Bits stored per weight: FP32 32, FP16 16, Q8_0 8.5, Q4_0 4.5</title>
+            <g font-size="9.5">
+              <text x="0" y="22" fill="#94A3B8">FP32</text><rect x="48" y="12" width="300" height="14" fill="rgba(103,183,255,.25)"/><text x="300" y="22" fill="#F1F5F9">32 b</text>
+              <text x="0" y="52" fill="#94A3B8">FP16</text><rect x="48" y="42" width="150" height="14" fill="rgba(103,183,255,.25)"/><text x="204" y="52" fill="#F1F5F9">16 b</text>
+              <text x="0" y="82" fill="#94A3B8">Q8_0</text><rect x="48" y="72" width="79.7" height="14" fill="rgba(115,230,181,.35)"/><text x="134" y="82" fill="#F1F5F9">8.5 b</text>
+              <text x="0" y="112" fill="#94A3B8">Q4_0</text><rect x="48" y="102" width="42.2" height="14" fill="rgba(115,230,181,.35)"/><text x="96" y="112" fill="#F1F5F9">4.5 b</text>
+            </g>
+            <line class="flow" x1="48" y1="140" x2="348" y2="140" stroke="#73E6B5" stroke-width="1.5"/>
+          </svg>
+          <figcaption class="cap"><span>bits per weight, derived from block layout</span><span>incl. fp16 scale</span></figcaption>
+        </figure>
+      </article>
+
+      <article class="why-item rv">
+        <div class="num">03</div>
+        <div>
+          <h3>Computational efficiency</h3>
+          <p>Prefill turns a whole prompt into matrix-matrix products, and those really are compute-bound. Modern x86 CPUs do that work in 256-bit vector registers: <strong>AVX2</strong> handles 8 FP32 lanes per instruction, <strong>FMA</strong> fuses each multiply-add into one instruction, and <strong>F16C</strong> converts packed half-precision values to FP32 in hardware.</p>
+          <p>Every quantized format has a scalar reference kernel and an AVX2 kernel. <strong>OpenMP</strong> spreads weight rows across cores in chunks of 16 with dynamic scheduling, which balances the load on hybrid P/E-core CPUs.</p>
+          <div class="chips"><span class="tag">AVX2</span><span class="tag">FMA</span><span class="tag">F16C</span><span class="tag">OpenMP</span></div>
+        </div>
+        <figure class="why-fig" style="margin:0" aria-label="Diagram: scalar versus 8-lane vector">
+          <svg viewBox="0 0 360 150" role="img" aria-labelledby="f3t"><title id="f3t">Scalar code processes one element per instruction; AVX2 processes eight FP32 lanes</title>
+            <text x="0" y="14" fill="#94A3B8" font-size="10">scalar · 1 element / instruction</text>
+            <g>
+              <rect x="0" y="22" width="360" height="26" fill="none" stroke="rgba(255,255,255,.12)"/>
+              <rect x="2" y="24" width="41" height="22" fill="#67B7FF" opacity=".55" style="animation:scalarStep 2.4s steps(8) infinite;transform-box:fill-box"/>
+            </g>
+            <text x="0" y="84" fill="#94A3B8" font-size="10">AVX2 ymm · 8 × fp32 / instruction</text>
+            <g>
+              <rect x="0"   y="92" width="43" height="26" fill="#73E6B5" style="animation:lanePulse 1.2s ease-in-out infinite"/>
+              <rect x="45"  y="92" width="43" height="26" fill="#73E6B5" style="animation:lanePulse 1.2s ease-in-out infinite"/>
+              <rect x="90"  y="92" width="43" height="26" fill="#73E6B5" style="animation:lanePulse 1.2s ease-in-out infinite"/>
+              <rect x="135" y="92" width="43" height="26" fill="#73E6B5" style="animation:lanePulse 1.2s ease-in-out infinite"/>
+              <rect x="180" y="92" width="43" height="26" fill="#73E6B5" style="animation:lanePulse 1.2s ease-in-out infinite"/>
+              <rect x="225" y="92" width="43" height="26" fill="#73E6B5" style="animation:lanePulse 1.2s ease-in-out infinite"/>
+              <rect x="270" y="92" width="43" height="26" fill="#73E6B5" style="animation:lanePulse 1.2s ease-in-out infinite"/>
+              <rect x="315" y="92" width="45" height="26" fill="#73E6B5" style="animation:lanePulse 1.2s ease-in-out infinite"/>
+            </g>
+            <text x="0" y="140" fill="#64748B" font-size="9">_mm256_fmadd_ps(a, b, c) → a·b + c in every lane</text>
+          </svg>
+          <figcaption class="cap"><span>conceptual, not a timing</span><span>256 bit = 8 × 32 bit</span></figcaption>
+        </figure>
+      </article>
+
+      <article class="why-item rv">
+        <div class="num">04</div>
+        <div>
+          <h3>Transformer execution</h3>
+          <p>Fast matrix multiplication is necessary, but not enough. Before a single token comes out, the engine has to <strong>tokenize</strong> text exactly as the model was trained (byte-level BPE or SentencePiece), apply <strong>RMSNorm</strong>, rotate queries and keys with <strong>RoPE</strong>, run causal <strong>attention</strong> with <strong>grouped-query</strong> KV heads, run the <strong>SwiGLU</strong> feed-forward network, keep a <strong>KV cache</strong> so past tokens aren't recomputed, and finally <strong>sample</strong> the next token.</p>
+          <p>If any one of these is subtly wrong, the output is gibberish. The README walks through four such bugs, from RoPE pair ordering to transposed FP16 strides, each found and fixed.</p>
+          <div class="chips"><span class="tag">Tokenizer</span><span class="tag">GQA</span><span class="tag">RoPE</span><span class="tag">RMSNorm</span><span class="tag">SwiGLU</span><span class="tag">KVCache</span><span class="tag">Sampler</span></div>
+        </div>
+        <figure class="why-fig" style="margin:0" aria-label="Diagram: a token passing through the stack">
+          <svg viewBox="0 0 360 190" role="img" aria-labelledby="f4t"><title id="f4t">A token moves upward through tokenizer, embedding, transformer blocks, norm and sampler</title>
+            <g font-size="9.5" fill="#94A3B8">
+              <rect x="60" y="4" width="240" height="20" fill="none" stroke="rgba(255,255,255,.14)"/><text x="72" y="18">sampler → next token</text>
+              <rect x="60" y="30" width="240" height="20" fill="none" stroke="rgba(255,255,255,.14)"/><text x="72" y="44">output_norm · lm_head (last position)</text>
+              <rect x="60" y="56" width="240" height="64" fill="rgba(103,183,255,.05)" stroke="#67B7FF" stroke-opacity=".5"/><text x="72" y="72" fill="#67B7FF">TransformerBlock × N</text><text x="72" y="90">RMSNorm · GQA + RoPE · +res</text><text x="72" y="106">RMSNorm · SwiGLU · +res</text>
+              <rect x="60" y="126" width="240" height="20" fill="none" stroke="rgba(255,255,255,.14)"/><text x="72" y="140">Embedding (dequantize 1 row / token)</text>
+              <rect x="60" y="152" width="240" height="20" fill="none" stroke="rgba(255,255,255,.14)"/><text x="72" y="166">Tokenizer (BPE / SentencePiece)</text>
+            </g>
+            <circle cx="30" cy="176" r="5" fill="#73E6B5" style="animation:tokenUp 3s cubic-bezier(.5,0,.5,1) infinite"/>
+            <line x1="30" y1="8" x2="30" y2="176" stroke="rgba(255,255,255,.1)"/>
+          </svg>
+          <figcaption class="cap"><span>simplified</span><span>N = block_count from GGUF</span></figcaption>
+        </figure>
+      </article>
+    </div>
+  </div>
+</section>
+
+<!-- ================= ARCHITECTURE ================= -->
+<section id="architecture" aria-labelledby="arch-title" style="background:linear-gradient(180deg,transparent,rgba(12,16,23,.6) 10%,rgba(12,16,23,.6) 90%,transparent)">
+  <div class="wrap">
+    <div class="sec-head">
+      <div class="sec-index"><b>02</b>Architecture</div>
+      <div>
+        <h2 id="arch-title" class="split">From raw model weights to generated tokens.</h2>
+        <p class="lead rv">Five layers, each mapped to a directory in <code class="i">include/turbo/</code> and <code class="i">src/</code>. Scroll through them or jump with the rail. Every diagram is interactive, and the conceptual ones are labeled as such.</p>
+      </div>
+    </div>
+
+    <div class="arch">
+      <nav class="rail" aria-label="Architecture layers">
+        <ol>
+          <li><a href="#L1" data-layer="L1"><span class="k">01</span>Tensor &amp; Quantization</a></li>
+          <li><a href="#L2" data-layer="L2"><span class="k">02</span>GGUF Loader</a></li>
+          <li><a href="#L3" data-layer="L3"><span class="k">03</span>Neural Network Layers</a></li>
+          <li><a href="#L4" data-layer="L4"><span class="k">04</span>LLaMA Model</a></li>
+          <li><a href="#L5" data-layer="L5"><span class="k">05</span>Runtime &amp; Generation</a></li>
+        </ol>
+        <p class="note">Diagrams are simplified to explain the mechanism. They don't capture every implementation detail.</p>
+      </nav>
+
+      <div class="layers">
+        <!-- L1 -->
+        <article class="layer" id="L1">
+          <div class="layer-h"><span class="k">LAYER 01</span><h3>Tensor &amp; Quantization</h3></div>
+          <p>A <code class="i">Storage</code> owns heap memory or wraps an external mmap pointer. A <code class="i">Tensor</code> is a <em>view</em> onto storage: shape, strides, offset and dtype. That makes <code class="i">reshape</code>, <code class="i">transpose</code>, <code class="i">slice</code>, <code class="i">squeeze</code>, <code class="i">unsqueeze</code> and <code class="i">broadcast_to</code> O(1) metadata changes. <code class="i">contiguous()</code> and <code class="i">copy_()</code> use an allocation-free strided walker.</p>
+          <p><code class="i">X · W</code> is routed by the weight's dtype. Quantized and GGUF FP32/FP16 weights take a row-wise GEMM, where activations are quantized once per call (Q8_0, or Q8_K for K-quants). Other FP32 tensors use a cache-blocked (T = 64), packed AVX2+FMA GEMM.</p>
+          <div class="mods"><code>include/turbo/tensor/tensor.hpp</code><code>quant_types.hpp</code><code>src/tensor/quant_math.hpp</code><code>matmul_threaded_packed_avx2</code><code>weight_rows_gemm</code></div>
+
+          <div class="two">
+            <div class="panel spot">
+              <div class="panel-h"><span>Tensor view · strides</span><span class="tag concept">positions, not values</span></div>
+              <div class="panel-b">
+                <div class="seg" role="group" aria-label="Choose a view operation" id="tvOps">
+                  <button aria-pressed="true" data-op="base">x</button>
+                  <button aria-pressed="false" data-op="t">x.transpose(0,1)</button>
+                  <button aria-pressed="false" data-op="slice">x.slice(0,1,3)</button>
+                  <button aria-pressed="false" data-op="reshape">x.reshape({3,8})</button>
+                </div>
+                <div style="display:flex;gap:18px;align-items:flex-start;margin-top:16px;flex-wrap:wrap">
+                  <div class="cells tv-grid" id="tvGrid" aria-label="Logical view grid"></div>
+                  <div class="info" style="flex:1;min-width:160px">
+                    <dl id="tvInfo"></dl>
+                  </div>
+                </div>
+                <div class="lbl-sm"><span>underlying Storage (24 × fp32, linear)</span><span id="tvCopy">no copy</span></div>
+                <div class="mem" id="tvMem"></div>
+              </div>
+            </div>
+
+            <div class="panel spot">
+              <div class="panel-h"><span>Row-wise GEMM · Y = X · Wᵀ</span><span class="tag concept">hover a Y cell</span></div>
+              <div class="panel-b">
+                <div class="mm" id="mm"></div>
+                <div class="info" id="mmInfo" aria-live="polite"></div>
+                <div class="lbl-sm"><span>one W row, as stored (Q8_0 shown)</span><span>■ fp16 scale d + 32 × int8</span></div>
+                <div class="qrow" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
+              </div>
+            </div>
+          </div>
+        </article>
+
+        <!-- L2 -->
+        <article class="layer" id="L2">
+          <div class="layer-h"><span class="k">LAYER 02</span><h3>GGUF Loader</h3></div>
+          <p><code class="i">MmapFile</code> is a read-only RAII mapping (<code class="i">mmap(PROT_READ, MAP_SHARED)</code> + <code class="i">madvise(MADV_WILLNEED)</code> on POSIX; <code class="i">CreateFileMappingW</code>/<code class="i">MapViewOfFile</code> on Windows). <code class="i">GGUFLoader</code> parses the header, KV metadata and tensor directory (GGUF v2 and v3), then reads hyper-parameters from the <code class="i">&lt;general.architecture&gt;.*</code> keys. Each tensor becomes a view at <code class="i">data_offset + tensor_offset</code> inside the mapping. Tensors keep the GGML shape <code class="i">ne = [in, out]</code> with strides <code class="i">{1, in}</code>, so FP32/FP16 weights are read correctly with no copy.</p>
+          <div class="mods"><code>include/turbo/loader/mmap_file.hpp</code><code>gguf_loader.hpp</code><code>src/loader/gguf_loader.cpp</code><code>GGUFLoader::parse()</code><code>get_tensor()</code></div>
+
+          <div class="panel">
+            <div class="panel-h"><span>file layout → address space → tensor views</span><span class="tag concept">conceptual representation, not to scale or spec</span></div>
+            <div class="panel-b">
+              <div class="steps" id="ggSteps" aria-label="Load sequence">
+                <span>GGUF file</span><span>Memory mapping</span><span>Metadata parsing</span><span>Tensor offsets</span><span>Tensor views</span>
+              </div>
+              <div class="fbar" id="fbar" role="group" aria-label="GGUF file regions">
+                <button style="flex:.9" data-r="header">header<small>magic · v2/3</small></button>
+                <button style="flex:2.6" data-r="kv">KV metadata<small>arch · hparams · vocab · chat_template</small></button>
+                <button style="flex:2" data-r="info">tensor info<small>name · dims · type · offset</small></button>
+                <button style="flex:.5" class="pad" data-r="pad">pad<small>align</small></button>
+                <button style="flex:7" class="data" data-r="data">tensor data<small>token_embd · blk.0.* … blk.N-1.* · output</small></button>
+              </div>
+              <div class="vmap" style="margin-top:6px">
+                <svg viewBox="0 0 800 150" id="vmapSvg" aria-hidden="true">
+                  <path id="mapArc" d="M0 6 L0 40 M800 6 L800 40" stroke="#67B7FF" stroke-opacity=".5" stroke-dasharray="3 4"/>
+                  <rect x="0" y="40" width="800" height="28" fill="rgba(103,183,255,.06)" stroke="#67B7FF" stroke-opacity=".55"/>
+                  <text x="10" y="58" fill="#67B7FF" font-size="11">virtual address space · MmapFile::data() … + size()</text>
+                  <g id="views" font-size="10.5">
+                    <path d="M445 68 C445 95 120 95 120 120" stroke="#73E6B5" fill="none" class="flow"/>
+                    <path d="M520 68 C520 98 330 98 330 120" stroke="#73E6B5" fill="none" class="flow"/>
+                    <path d="M610 68 C610 100 540 100 540 120" stroke="#73E6B5" fill="none" class="flow"/>
+                    <path d="M770 68 C770 100 740 100 740 120" stroke="#73E6B5" fill="none" class="flow"/>
+                    <rect x="40" y="120" width="160" height="24" fill="#111821" stroke="rgba(255,255,255,.18)"/><text x="50" y="136" fill="#F1F5F9">token_embd.weight</text>
+                    <rect x="250" y="120" width="160" height="24" fill="#111821" stroke="rgba(255,255,255,.18)"/><text x="260" y="136" fill="#F1F5F9">blk.0.attn_q.weight</text>
+                    <rect x="460" y="120" width="160" height="24" fill="#111821" stroke="rgba(255,255,255,.18)"/><text x="470" y="136" fill="#F1F5F9">blk.0.ffn_gate.weight</text>
+                    <rect x="660" y="120" width="140" height="24" fill="#111821" stroke="rgba(255,255,255,.18)"/><text x="670" y="136" fill="#F1F5F9">output_norm.weight</text>
+                  </g>
+                </svg>
+              </div>
+              <div class="two" style="margin-top:12px">
+                <div class="info" id="ggInfo" aria-live="polite"></div>
+                <div><button class="btn sm" id="ggPlay">▶ Play load sequence</button></div>
+              </div>
+            </div>
+          </div>
+        </article>
+
+        <!-- L3 -->
+        <article class="layer" id="L3">
+          <div class="layer-h"><span class="k">LAYER 03</span><h3>Neural Network Layers</h3></div>
+          <p>Each layer is a small class in <code class="i">turbo::nn</code> with one <code class="i">.cpp</code> file per layer. Select any component in the block to see what it does, why it exists and where it lives in the code.</p>
+          <div class="mods"><code>nn/embedding</code><code>nn/linear</code><code>nn/rmsnorm</code><code>nn/rope</code><code>nn/attention</code><code>nn/softmax</code><code>nn/swiglu</code><code>nn/ffn</code><code>nn/transformer_block</code></div>
+          <div class="two">
+            <div class="panel">
+              <div class="panel-h"><span>TransformerBlock (pre-norm, LLaMA-style)</span><span class="tag concept">simplified</span></div>
+              <div class="panel-b">
+                <div class="tb" id="tb">
+                  <button class="node" data-c="embed">Input embeddings<small>hidden state x</small></button>
+                  <div class="conn"></div>
+                  <button class="node" data-c="rms1">RMSNorm<small>attn_norm</small></button>
+                  <div class="conn"></div>
+                  <div class="attn"><span class="lab">Self-attention · GQA</span>
+                    <div class="subs">
+                      <button class="node" data-c="qkv">Q · K · V<small>Linear</small></button>
+                      <button class="node rope" data-c="rope">RoPE<small>on Q, K</small></button>
+                      <button class="node" data-c="kvc">KV append<small>KVCache</small></button>
+                      <button class="node" data-c="gqa">GQA scores<small>causal mask</small></button>
+                      <button class="node" data-c="softmax">Softmax<small>stable</small></button>
+                      <button class="node" data-c="oproj">Output proj<small>Linear</small></button>
+                    </div>
+                  </div>
+                  <div class="conn"></div>
+                  <button class="node res" data-c="res">⊕ residual</button>
+                  <div class="conn"></div>
+                  <button class="node" data-c="rms2">RMSNorm<small>ffn_norm</small></button>
+                  <div class="conn"></div>
+                  <button class="node" data-c="swiglu">SwiGLU feed-forward<small>down(silu(gate(x)) · up(x))</small></button>
+                  <div class="conn"></div>
+                  <button class="node res" data-c="res">⊕ residual</button>
+                  <div class="conn"></div>
+                  <button class="node" data-c="next">Next layer<small>blk.i+1</small></button>
+                  <div class="skip-line" id="skip1"><span>residual</span></div>
+                  <div class="skip-line" id="skip2"><span>residual</span></div>
+                </div>
+              </div>
+            </div>
+            <div class="panel" style="position:sticky;top:calc(var(--nav-h) + 24px);align-self:start">
+              <div class="panel-h"><span id="tbTitleBar">component</span><span class="tag ok">implemented</span></div>
+              <div class="panel-b info detail" id="tbInfo" aria-live="polite"></div>
+            </div>
+          </div>
+        </article>
+
+        <!-- L4 -->
+        <article class="layer" id="L4">
+          <div class="layer-h"><span class="k">LAYER 04</span><h3>LLaMA Model</h3></div>
+          <p><code class="i">MiniGPT</code> assembles the decoder: token embedding, a stack of <code class="i">block_count</code> TransformerBlocks, a final <code class="i">output_norm</code>, then the output projection. When a file has no <code class="i">output.weight</code>, the embedding matrix is reused (tied weights). Logits are computed <strong>only for the last position</strong>, so the vocabulary-sized projection runs once per step instead of once per token.</p>
+          <div class="mods"><code>include/turbo/model/minigpt.hpp</code><code>src/model/minigpt.cpp</code><code>MiniGPT::forward</code><code>forward_all</code><code>run_layers</code></div>
+          <div class="two">
+            <div class="panel">
+              <div class="panel-h"><span>decoder stack</span><span class="tag concept">select a block</span></div>
+              <div class="panel-b">
+                <div class="stack" id="stack"></div>
+              </div>
+            </div>
+            <div class="panel">
+              <div class="panel-h"><span id="blkTitle">blk.0 · inside the block</span><span class="tag concept">residual stream</span></div>
+              <div class="panel-b">
+                <svg class="blk-svg" viewBox="0 0 360 300" id="blkSvg" role="img" aria-labelledby="blkT"><title id="blkT">Inside one block: the residual stream passes straight through while normalized branches for attention and feed-forward add into it</title>
+                  <line x1="60" y1="290" x2="60" y2="10" stroke="#67B7FF" stroke-width="2" class="res-flow"/>
+                  <text x="14" y="296" fill="#64748B" font-size="10">x in</text><text x="14" y="16" fill="#64748B" font-size="10">x out</text>
+                  <g id="blkAttn">
+                    <path d="M60 250 H130" stroke="rgba(255,255,255,.25)" fill="none"/>
+                    <rect x="130" y="236" width="90" height="28" fill="#111821" stroke="rgba(255,255,255,.2)"/><text x="141" y="254" fill="#F1F5F9" font-size="11">RMSNorm</text>
+                    <path d="M220 250 H240" stroke="rgba(255,255,255,.25)"/>
+                    <rect x="240" y="214" width="110" height="52" fill="rgba(103,183,255,.08)" stroke="#67B7FF"/><text x="250" y="236" fill="#67B7FF" font-size="11">Attention</text><text x="250" y="254" fill="#94A3B8" font-size="9.5">GQA + RoPE</text>
+                    <path d="M295 214 V180 H72" stroke="#73E6B5" fill="none" class="res-flow"/>
+                    <circle cx="60" cy="180" r="11" fill="#07090D" stroke="#73E6B5"/><text x="55" y="184" fill="#73E6B5" font-size="12">+</text>
+                  </g>
+                  <g id="blkFfn">
+                    <path d="M60 130 H130" stroke="rgba(255,255,255,.25)" fill="none"/>
+                    <rect x="130" y="116" width="90" height="28" fill="#111821" stroke="rgba(255,255,255,.2)"/><text x="141" y="134" fill="#F1F5F9" font-size="11">RMSNorm</text>
+                    <path d="M220 130 H240" stroke="rgba(255,255,255,.25)"/>
+                    <rect x="240" y="94" width="110" height="52" fill="rgba(115,230,181,.07)" stroke="#73E6B5"/><text x="250" y="116" fill="#73E6B5" font-size="11">SwiGLU FFN</text><text x="250" y="134" fill="#94A3B8" font-size="9.5">gate · up · down</text>
+                    <path d="M295 94 V60 H72" stroke="#73E6B5" fill="none" class="res-flow"/>
+                    <circle cx="60" cy="60" r="11" fill="#07090D" stroke="#73E6B5"/><text x="55" y="64" fill="#73E6B5" font-size="12">+</text>
+                  </g>
+                </svg>
+                <div class="seg" role="group" aria-label="Highlight part of the block" id="blkHi" style="margin-top:10px">
+                  <button aria-pressed="true" data-h="all">all</button><button aria-pressed="false" data-h="attn">attention</button><button aria-pressed="false" data-h="ffn">feed-forward</button><button aria-pressed="false" data-h="res">residual</button><button aria-pressed="false" data-h="norm">normalization</button>
+                </div>
+                <p class="small muted" id="blkTxt" style="margin-top:12px"></p>
+              </div>
+            </div>
+          </div>
+        </article>
+
+        <!-- L5 -->
+        <article class="layer" id="L5">
+          <div class="layer-h"><span class="k">LAYER 05</span><h3>Runtime &amp; Generation</h3></div>
+          <p><code class="i">generate()</code> runs <strong>chunked prefill</strong>: the templated prompt is pushed through the model in chunks of <code class="i">--batch-size</code> tokens (default 512), filling the KV cache for every position at once. Then it switches to <strong>autoregressive decoding</strong>: each new token is a single-position forward pass that appends one K/V row per layer and attends over everything already cached. The sampler applies repetition penalty, then greedy, or temperature → top-k → softmax → top-p → sample (<code class="i">std::mt19937_64</code>, seedable).</p>
+          <div class="mods"><code>core/tokenizer</code><code>core/chat_template</code><code>core/kv_cache</code><code>core/sampler</code><code>core/generate</code><code>core/profiler</code></div>
+          <div class="panel">
+            <div class="panel-h"><span>generation loop + KV cache</span><span class="tag concept">conceptual explanation of the caching mechanism</span></div>
+            <div class="panel-b">
+              <div class="loop" id="genLoop">
+                <span>Prompt</span><i>→</i><span>Chat template</span><i>→</i><span>Tokenizer</span><i>→</i><span>Chunked prefill</span><i>→</i><span>Transformer</span><i>→</i><span>KV cache</span><i>→</i><span>Sampling</span><i>→</i><span>Next token</span><i>↺</i><span>Repeat</span>
+              </div>
+              <div class="kv"><div class="kv-grid" id="kvGrid"></div></div>
+              <div class="kv-stats">
+                <div>phase<b id="kvPhase">idle</b></div>
+                <div>K/V rows computed this step<b id="kvNow">0</b></div>
+                <div>without a cache, this step would recompute<b id="kvNo">0</b></div>
+              </div>
+              <div class="ctrls" style="margin-top:14px">
+                <button class="btn sm primary" id="kvPlay">▶ Play</button>
+                <button class="btn sm" id="kvStep">Step</button>
+                <button class="btn sm" id="kvReset">Reset</button>
+              </div>
+              <p class="explain" id="kvExplain" aria-live="polite">The grid shows one layer's cache: <code class="i">[ctx, n_kv_head, head_dim]</code> FP32 rows, one column per position. Press Play.</p>
+            </div>
+          </div>
+        </article>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= DEMO ================= -->
+<section id="demo" aria-labelledby="demo-title">
+  <div class="wrap">
+    <div class="sec-head">
+      <div class="sec-index"><b>03</b>Inference demo</div>
+      <div>
+        <h2 id="demo-title" class="split">See how inference works.</h2>
+        <p class="lead rv">Type a prompt and press Run to step through what Turbo.cpp does: template, tokenize, prefill, decode, sample. The pipeline, phases and parameters match the engine. The text and token boundaries are illustrative.</p>
+      </div>
+    </div>
+
+    <div class="sim-banner" role="note">Interactive conceptual simulation — not executing a real model.</div>
+    <div class="play" id="play">
+      <div class="left">
+        <h4>Input</h4>
+        <div class="field"><label for="dPrompt">prompt (-p)</label><textarea id="dPrompt" rows="3" maxlength="240">Why is the sky blue?</textarea></div>
+        <div class="field"><label for="dModel">model (-m)</label>
+          <select id="dModel">
+            <option value="llama3">Llama-3.2-1B-Instruct-Q8_0.gguf</option>
+            <option value="llama3b">Llama-3.2-3B-Instruct-Q4_K_M.gguf</option>
+            <option value="tiny">tinyllama-1.1b-chat-v1.0.Q4_0.gguf</option>
+          </select>
+        </div>
+        <div class="field"><label for="dTemp">--temp <output id="oTemp">0.80</output></label><input type="range" id="dTemp" min="0" max="2" step="0.05" value="0.8"></div>
+        <div class="field"><label for="dTopk">--top-k <output id="oTopk">40</output></label><input type="range" id="dTopk" min="0" max="100" step="1" value="40"></div>
+        <div class="field"><label for="dTopp">--top-p <output id="oTopp">0.95</output></label><input type="range" id="dTopp" min="0.05" max="1" step="0.05" value="0.95"></div>
+        <div class="field"><label for="dRep">--repeat-penalty <output id="oRep">1.10</output></label><input type="range" id="dRep" min="1" max="2" step="0.05" value="1.1"></div>
+        <div class="field"><label for="dSpeed">animation speed <output id="oSpeed">1×</output></label><input type="range" id="dSpeed" min="0" max="3" step="1" value="1"></div>
+        <div class="ctrls">
+          <button class="btn primary" id="dRun">▶ Run</button>
+          <button class="btn" id="dPause" disabled>Pause</button>
+          <button class="btn" id="dReset">Reset</button>
+        </div>
+      </div>
+      <div class="center">
+        <h4>Output</h4>
+        <div class="lbl-sm"><span>chat template · <span id="dTplName">llama3</span></span><span>auto-detected</span></div>
+        <div class="out-tpl" id="dTpl"></div>
+        <div class="lbl-sm"><span>tokens</span><span id="dTokKind">byte-level BPE · Ġ = space</span></div>
+        <div class="toks" id="dToks" aria-label="Token visualization"></div>
+        <div class="gen-out" id="dOut" aria-live="polite"><span class="muted">Press Run to start the simulation.</span></div>
+        <p class="explain" id="dExplain" aria-live="polite">Each stage is explained here as it runs.</p>
+      </div>
+      <div class="right">
+        <h4>Pipeline</h4>
+        <div>
+          <ol class="stage-list" id="dStages">
+            <li>Chat template</li><li>Tokenize</li><li>Chunked prefill</li><li>Transformer layers</li><li>KV cache append</li><li>Sample</li><li>Emit token</li>
+          </ol>
+        </div>
+        <div>
+          <div class="stats">
+            <div>phase<b><span class="phase" id="dPhase">idle</span></b></div>
+            <div>prompt tokens<b id="dNP">0</b></div>
+            <div>generated<b id="dNG">0</b></div>
+            <div>kv length / ctx<b><span id="dKV">0</span><span class="muted" style="font-size:11px"> / 2048</span></b></div>
+          </div>
+          <div class="lbl-sm"><span>KV cache fill · first 256 of 2048 positions</span></div>
+          <div class="bar"><i id="dKVBar"></i></div>
+          <div class="lbl-sm"><span>layer sweep</span><span>illustrative count</span></div>
+          <div class="layers-sweep" id="dLayers"></div>
+          <div class="lbl-sm"><span>sampler chain</span></div>
+          <div class="sampler-chain" id="dChain"><span>repeat-penalty</span><span>temperature</span><span>top-k</span><span>softmax</span><span>top-p</span><span>sample</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= PERFORMANCE ================= -->
+<section id="performance" aria-labelledby="perf-title" style="background:linear-gradient(180deg,transparent,rgba(12,16,23,.6) 10%,rgba(12,16,23,.6) 90%,transparent)">
+  <div class="wrap">
+    <div class="sec-head">
+      <div class="sec-index"><b>04</b>Performance engineering</div>
+      <div>
+        <h2 id="perf-title" class="split">Optimized at the level of the machine.</h2>
+        <p class="lead rv">Four low-level decisions, each with an interactive demonstration. These show the <em>mechanism</em>. None of them shows measured timings.</p>
+      </div>
+    </div>
+
+    <div class="perf-tabs" role="tablist" aria-label="Performance demonstrations">
+      <button role="tab" id="t-mmap" aria-controls="p-mmap" aria-selected="true">A · Memory mapping<small>MmapFile</small></button>
+      <button role="tab" id="t-simd" aria-controls="p-simd" aria-selected="false" tabindex="-1">B · SIMD &amp; AVX2<small>__m256 / FMA / F16C</small></button>
+      <button role="tab" id="t-quant" aria-controls="p-quant" aria-selected="false" tabindex="-1">C · Quantization<small>block formats</small></button>
+      <button role="tab" id="t-omp" aria-controls="p-omp" aria-selected="false" tabindex="-1">D · OpenMP<small>row scheduling</small></button>
+    </div>
+
+    <div class="perf-pane" role="tabpanel" id="p-mmap" aria-labelledby="t-mmap">
+      <div class="txt">
+        <h3>Zero-copy loading</h3>
+        <p>With <code class="i">mmap</code>, the GGUF file becomes a range of virtual addresses. Nothing is read up front. The first time a tensor's page is touched, the OS faults it in from the page cache or from disk, and later touches are ordinary memory reads.</p>
+        <p>Tensor views point into that range, so there's <strong>one copy</strong> of the weights (the page cache) instead of two (page cache + heap buffer). <code class="i">madvise(MADV_WILLNEED)</code> asks the kernel to start reading ahead.</p>
+        <div class="caveat"><b>Caveat:</b> mmap does not mean zero physical memory. Touched pages are resident and count toward RSS, page faults still happen, and the OS may evict pages under memory pressure.</div>
+      </div>
+      <div class="panel">
+        <div class="panel-h"><span>32 pages · conceptual</span>
+          <div class="seg" role="group" aria-label="Loading strategy" id="mmMode"><button aria-pressed="true" data-m="mmap">mmap()</button><button aria-pressed="false" data-m="read">read() into heap</button></div>
+        </div>
+        <div class="panel-b">
+          <div class="mrow"><div class="lbl-sm"><span>GGUF file on disk</span></div><div class="pages" id="pgFile"></div></div>
+          <div class="mrow"><div class="lbl-sm"><span>page cache (physical RAM)</span><span id="pgCacheN">0 resident</span></div><div class="pages" id="pgCache"></div></div>
+          <div class="mrow"><div class="lbl-sm"><span id="pgThirdLbl">process view: mapped address range</span><span id="pgHeapN"></span></div><div class="pages" id="pgProc"></div></div>
+          <div class="ctrls">
+            <button class="btn sm" data-touch="0">touch token_embd rows</button>
+            <button class="btn sm" data-touch="1">touch blk.0 weights</button>
+            <button class="btn sm" data-touch="2">touch blk.0 again</button>
+            <button class="btn sm" id="pgReset">reset</button>
+          </div>
+          <div class="legend"><span><i style="background:var(--warn)"></i>page fault</span><span><i style="background:rgba(103,183,255,.35)"></i>resident</span><span><i style="background:var(--accent)"></i>hit</span><span><i style="background:rgba(243,139,139,.35)"></i>heap copy</span></div>
+          <p class="explain" id="pgExplain" aria-live="polite">Select an action to see how pages are mapped.</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="perf-pane" role="tabpanel" id="p-simd" aria-labelledby="t-simd" hidden>
+      <div class="txt">
+        <h3>Eight lanes per instruction</h3>
+        <p>An AVX2 <code class="i">ymm</code> register is 256 bits wide and holds 8 FP32 values. One <code class="i">_mm256_fmadd_ps</code> computes <code class="i">a·b + c</code> in all 8 lanes, a fused multiply-add with a single rounding. Dot products, the heart of GEMV, become a loop of vector FMAs followed by a horizontal sum.</p>
+        <p><strong>F16C</strong> adds <code class="i">_mm256_cvtph_ps</code>, which widens 8 packed FP16 values to FP32 in one instruction. FP16 weights and the FP16 block scales of the quantized formats use it.</p>
+        <div class="caveat"><b>Note:</b> this counts instructions to show the idea. Real speedups depend on memory bandwidth, latency and the surrounding code. No speedup figure is claimed.</div>
+      </div>
+      <div class="panel simd">
+        <div class="panel-h"><span>dot(a, b) over 16 floats</span>
+          <div class="seg" role="group" aria-label="Execution mode" id="simdMode"><button aria-pressed="false" data-s="scalar">scalar</button><button aria-pressed="true" data-s="avx">AVX2 + FMA</button><button aria-pressed="false" data-s="f16c">F16C convert</button></div>
+        </div>
+        <div class="panel-b">
+          <div id="simdRegs"></div>
+          <div class="instr" id="simdInstr" aria-live="polite"></div>
+          <div class="counter-row"><span>arithmetic instructions<b id="simdCnt"> 0</b></span><span>elements processed<b id="simdEl"> 0</b>/16</span></div>
+          <div class="ctrls" style="margin-top:12px"><button class="btn sm primary" id="simdRun">▶ Run</button></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="perf-pane" role="tabpanel" id="p-quant" aria-labelledby="t-quant" hidden>
+      <div class="txt">
+        <h3>Fewer bits per weight</h3>
+        <p>Quantized formats group weights into <strong>blocks</strong> that share one or more scale factors, and store each weight as a small integer. Dequantization multiplies the integer by its scale. Fewer bits means fewer bytes to stream from memory, at the cost of rounding error.</p>
+        <p>Turbo.cpp's block structs are <code class="i">static_assert</code>ed to be binary-exact with GGUF. The README says the K-quant dequantizers were cross-checked against <code class="i">gguf-py</code> on real Q4_K/Q6_K rows (max |diff| ≈ 5e-10).</p>
+        <div class="caveat"><b>Theoretical ratios only.</b> Bits per weight here come from the block layout (bytes × 8 / weights per block). Real GGUF files mix tensor types (for example <code class="i">Q4_K_M</code>) and include metadata, so file sizes differ.</div>
+      </div>
+      <div class="panel">
+        <div class="panel-h"><span id="qTitle">block anatomy</span><span class="tag ok">from quant_types.hpp</span></div>
+        <div class="panel-b">
+          <div class="seg" role="group" aria-label="Weight format" id="qFmt"></div>
+          <div class="lbl-sm" style="margin-top:16px"><span id="qBlkLbl"></span><span id="qBlkBytes"></span></div>
+          <div class="qblock" id="qBlock"></div>
+          <div class="formula" id="qFormula"></div>
+          <p class="small muted" id="qDesc" style="margin-top:12px"></p>
+          <div class="qbits" id="qBits"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="perf-pane" role="tabpanel" id="p-omp" aria-labelledby="t-omp" hidden>
+      <div class="txt">
+        <h3>Rows across cores</h3>
+        <p>In the row-wise weight GEMM, every output row is an independent dot product, so the work parallelizes naturally. Turbo.cpp splits weight rows into <strong>chunks of 16</strong> and hands them to OpenMP threads with <strong>dynamic scheduling</strong>: each thread takes the next chunk when it finishes its current one.</p>
+        <p>That matters on hybrid CPUs, where performance cores and efficiency cores run at different speeds. Under static scheduling every thread gets an equal share up front, so the slow cores finish last and everyone else waits. Thread count is set with <code class="i">-t</code> (default: all cores).</p>
+        <div class="caveat"><b>Simulated scheduling.</b> Core speeds and durations here are made-up illustrative values, not runtime measurements.</div>
+      </div>
+      <div class="panel omp">
+        <div class="panel-h"><span>256 rows · chunks of 16 · conceptual</span><span class="tag sim">simulated</span></div>
+        <div class="panel-b">
+          <div class="omp-ctl">
+            <label for="ompT">threads <output id="ompTO">4</output></label><input type="range" id="ompT" min="1" max="16" value="4">
+            <div class="seg" role="group" aria-label="Schedule" id="ompSched"><button aria-pressed="true" data-s="dynamic">schedule(dynamic)</button><button aria-pressed="false" data-s="static">schedule(static)</button></div>
+            <label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="ompHybrid" checked> hybrid P/E cores</label>
+            <button class="btn sm" id="ompRun">▶ Run</button>
+          </div>
+          <canvas id="ompCanvas" aria-label="Parallel task distribution visualization" role="img"></canvas>
+          <p class="explain" id="ompExplain" aria-live="polite">Press Run to distribute row chunks across threads.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= MODELS ================= -->
+<section id="models" aria-labelledby="models-title">
+  <div class="wrap">
+    <div class="sec-head">
+      <div class="sec-index"><b>05</b>Models</div>
+      <div>
+        <h2 id="models-title" class="split">Built for the GGUF ecosystem.</h2>
+        <p class="lead rv">Load a LLaMA-family GGUF file directly, with no conversion step. Here is what the code verifiably supports.</p>
+      </div>
+    </div>
+    <div class="models-grid">
+      <div>
+        <div class="tbl-wrap">
+          <table>
+            <caption class="sr-only">Supported model families</caption>
+            <thead><tr><th>Family</th><th>Tokenizer</th><th>Chat template</th></tr></thead>
+            <tbody>
+              <tr><td><strong>LLaMA 3.x</strong></td><td>Byte-level BPE<br><code>gpt2</code> · <code>Ġ</code></td><td><code>llama3</code> <span class="muted small">&lt;|start_header_id|&gt;</span></td></tr>
+              <tr><td><strong>LLaMA 2</strong></td><td>SentencePiece<br><code>llama</code> · <code>▁</code> · byte fallback</td><td><code>llama2</code> <span class="muted small">[INST]</span></td></tr>
+              <tr><td><strong>TinyLlama</strong></td><td>SentencePiece<br><code>llama</code></td><td><code>zephyr</code> <span class="muted small">&lt;|user|&gt;</span></td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="note">Also detected: ChatML (<code class="i">&lt;|im_start|&gt;</code>) and raw. Llama-3.1+ <code class="i">rope_freqs.weight</code> long-context factors are applied when present.</p>
+      </div>
+      <div>
+        <div class="tbl-wrap">
+          <table>
+            <caption class="sr-only">Supported GGUF weight formats</caption>
+            <thead><tr><th>Format</th><th>Block</th><th>Bytes</th><th>Kernels</th><th>Parity test</th></tr></thead>
+            <tbody>
+              <tr><td><code>F32</code></td><td>—</td><td>4 / w</td><td class="chk">AVX2+FMA</td><td class="muted small">model tests</td></tr>
+              <tr><td><code>F16</code></td><td>—</td><td>2 / w</td><td class="chk">F16C</td><td class="muted small">—</td></tr>
+              <tr><td><code>Q8_0</code></td><td>32</td><td>34</td><td class="chk">scalar + AVX2</td><td class="chk">✓</td></tr>
+              <tr><td><code>Q4_0</code></td><td>32</td><td>18</td><td class="chk">scalar + AVX2</td><td class="chk">✓</td></tr>
+              <tr><td><code>Q4_K</code></td><td>256</td><td>144</td><td class="chk">scalar + AVX2</td><td class="chk">✓</td></tr>
+              <tr><td><code>Q6_K</code></td><td>256</td><td>210</td><td class="chk">scalar + AVX2</td><td class="chk">✓</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="note">Other GGML types (Q4_1, Q5_*, Q2_K, Q3_K, Q5_K, BF16) are recognized by name but rejected with <code class="i">Unsupported GGUF tensor type</code>.</p>
+      </div>
+    </div>
+    <p class="note" style="margin-top:28px;border-top:1px solid var(--border);padding-top:18px">Compatibility depends on the implemented architecture, tensor layout and supported GGUF operations. A model needs LLaMA tensor names (<code class="i">token_embd</code>, <code class="i">blk.N.*</code>, <code class="i">output_norm</code>), a SwiGLU feed-forward and the tensor types above. Other architectures are not claimed as supported.</p>
+  </div>
+</section>
+
+<!-- ================= CLI ================= -->
+<section id="cli" aria-labelledby="cli-title" style="background:linear-gradient(180deg,transparent,rgba(12,16,23,.6) 10%,rgba(12,16,23,.6) 90%,transparent)">
+  <div class="wrap">
+    <div class="sec-head">
+      <div class="sec-index"><b>06</b>CLI</div>
+      <div>
+        <h2 id="cli-title" class="split">An engine you can run from your terminal.</h2>
+        <p class="lead rv"><code class="i">turbo_chat</code> handles single prompts, multi-turn chat with a persistent KV cache, raw completion, and per-turn telemetry. Commands and flags below are copied from <code class="i">src/main.cpp</code> and the README.</p>
+      </div>
+    </div>
+    <div class="cli">
+      <div>
+        <div class="sim-banner" role="note">Simulated terminal: the browser cannot run the native binary. Output follows the program's real format; machine-specific values are shown as “…”.</div>
+        <div class="term" id="term">
+          <div class="panel-h"><div class="dots" aria-hidden="true"><i></i><i></i><i></i></div><span>turbo_chat — simulated</span><span class="tag sim">simulated output</span></div>
+          <div class="term-b" id="termOut" role="log" aria-live="polite" tabindex="0"></div>
+          <form class="term-in" id="termForm" autocomplete="off"><span id="termPS">$</span><label for="termIn" class="sr-only">Terminal command</label><input id="termIn" spellcheck="false" placeholder="type a command, or 'help'"></form>
+        </div>
+      </div>
+      <div class="cmd-list" id="cmdList" aria-label="Example commands"></div>
+    </div>
+
+    <div class="flags">
+      <h3 style="margin-bottom:16px">Flags</h3>
+      <div class="tbl-wrap"><table>
+        <caption class="sr-only">turbo_chat flags</caption>
+        <thead><tr><th>Flag</th><th>Meaning (default)</th></tr></thead>
+        <tbody id="flagBody"></tbody>
+      </table></div>
+      <p class="note">Interactive mode: <code class="i">/reset</code> clears the KV cache and history, and <code class="i">/exit</code> (or <code class="i">/quit</code>) quits. Ctrl+C during generation stops the current reply and keeps the session; a second Ctrl+C, or Ctrl+C at the prompt, exits. <code class="i">TURBO_PROFILE=1</code> prints a per-op timing table at exit. <code class="i">TURBO_REF_DOT=1</code> swaps every quantized dot product for a dequantize-then-FP32 reference, to tell kernel bugs apart from model bugs.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ================= BENCHMARKS & TESTS ================= -->
+<section id="benchmarks" aria-labelledby="bench-title">
+  <div class="wrap">
+    <div class="sec-head">
+      <div class="sec-index"><b>07</b>Benchmarks &amp; tests</div>
+      <div>
+        <h2 id="bench-title" class="split">Engineering is only meaningful when it is testable.</h2>
+        <p class="lead rv">The repository ships two benchmark programs and a GoogleTest suite. <strong>No benchmark results are published in the repository</strong>, so this page shows what each benchmark measures and how. Run them on your own hardware to get numbers.</p>
+      </div>
+    </div>
+
+    <div class="bench-grid">
+      <div class="panel bench tilt spot">
+        <div class="panel-h"><span>benchmarks/benchmark_gemm.cpp</span><span class="tag">build/benchmark_gemm</span></div>
+        <div class="panel-b">
+          <h3 style="font-size:19px">FP32 packed GEMM throughput</h3>
+          <div class="flow-d" data-bench="gemm">
+            <button class="sel" data-i="0"><span class="k">01</span>Square FP32 matrices: M = K = N ∈ {256, 512, 1024, 2048}</button>
+            <button data-i="1"><span class="k">02</span>Run <code>matmul_threaded_packed_avx2</code> (64×64 tiles, packed A/B, AVX2+FMA)</button>
+            <button data-i="2"><span class="k">03</span>1 warm-up, then 10 timed iterations per size, averaged</button>
+            <button data-i="3"><span class="k">04</span>Report latency, GFLOPS, GB/s</button>
+          </div>
+          <p class="small muted" id="bGemmTxt"></p>
+          <pre aria-label="Output format">--- Turbo Engine Benchmark Suite ---
+
+Benchmarking GEMM: <span class="slot">M</span>x<span class="slot">K</span> * <span class="slot">K</span>x<span class="slot">N</span>
+Average Latency : <span class="slot">‹your result›</span> ms
+Compute         : <span class="slot">‹your result›</span> GFLOPS
+Bandwidth       : <span class="slot">‹your result›</span> GB/s
+--------------------------------------------------</pre>
+          <div class="slot-box"><b>Results slot · empty</b>No measured results are committed to the repository. Insert numbers here together with CPU model, core count, compiler and build flags.</div>
+        </div>
+      </div>
+      <div class="panel bench tilt spot">
+        <div class="panel-h"><span>benchmarks/benchmark_quant.cpp</span><span class="tag">build/benchmark_quant</span></div>
+        <div class="panel-b">
+          <h3 style="font-size:19px">FP32 vs Q8_0 vs Q4_0 GEMV bandwidth</h3>
+          <div class="flow-d" data-bench="quant">
+            <button class="sel" data-i="0"><span class="k">01</span>Activation 1×4096 · weight 4096×4096</button>
+            <button data-i="1"><span class="k">02</span>Same shape stored as FP32, Q8_0 and Q4_0 (constant dummy data)</button>
+            <button data-i="2"><span class="k">03</span>Warm-up, then 100 timed iterations per format through <code>Tensor::matmul</code></button>
+            <button data-i="3"><span class="k">04</span>Report ms, effective GB/s, and speedup vs FP32</button>
+          </div>
+          <p class="small muted" id="bQuantTxt"></p>
+          <pre aria-label="Output format">--- Turbo.cpp GEMM Benchmark ---
+Matrix Dimensions: [4096x4096]
+FP32 Matmul: <span class="slot">‹…›</span> ms | Bandwidth: <span class="slot">‹…›</span> GB/s
+Q8_0 Matmul: <span class="slot">‹…›</span> ms | Bandwidth: <span class="slot">‹…›</span> GB/s
+Q8_0 Speedup Factor: <span class="slot">‹…›</span>x
+
+Q4_0 Matmul: <span class="slot">‹…›</span> ms | Bandwidth: <span class="slot">‹…›</span> GB/s
+Q4_0 Speedup Factor: <span class="slot">‹…›</span>x</pre>
+          <div class="slot-box"><b>Results slot · empty</b>The weights are constant dummy data, so this measures data movement and kernel throughput, not model quality.</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="sec-head" style="margin-bottom:28px">
+      <div class="sec-index"><b>07.2</b>GoogleTest</div>
+      <div>
+        <h3 style="font-size:clamp(24px,2.4vw,32px)">Test coverage map</h3>
+        <p class="muted" style="margin-top:10px;max-width:70ch">Built as one <code class="i">tensor_test</code> executable and run with <code class="i">ctest</code>. Names below are copied from the seven test files. Parameterized suites run once per listed variant. No coverage percentage is measured.</p>
+      </div>
+    </div>
+    <div class="cov" id="cov"></div>
+    <div class="two" style="margin-top:28px">
+      <blockquote class="quote">Prefill + incremental decode must match the full-sequence forward within 1e-4.<cite>README · Tests · synthetic GGUF model</cite></blockquote>
+      <blockquote class="quote">On a Llama-3.2-3B-Instruct Q4_K_M file, prompt token counts match Ollama, and greedy output matches Ollama's for the first ~20 tokens.<cite>README · as reported by the author</cite></blockquote>
+    </div>
+  </div>
+</section>
+
+<!-- ================= DOCS / INSTALL ================= -->
+<section id="docs" aria-labelledby="docs-title" style="background:linear-gradient(180deg,transparent,rgba(12,16,23,.6) 10%,rgba(12,16,23,.6) 90%,transparent)">
+  <div class="wrap">
+    <div class="sec-head">
+      <div class="sec-index"><b>08</b>Documentation</div>
+      <div>
+        <h2 id="docs-title" class="split">Build it. Load a model. Start talking.</h2>
+        <p class="lead rv">The build is just CMake. GoogleTest is the only thing downloaded, and only for the test suite.</p>
+      </div>
+    </div>
+
+    <div class="req">
+      <div><h4>Build · mandatory</h4><ul>
+        <li><b>C++20 compiler</b>: GCC ≥ 10 or Clang ≥ 12</li>
+        <li><b>CMake ≥ 3.16</b></li>
+        <li><b>OpenMP</b>: <code class="i">find_package(OpenMP REQUIRED)</code>; MinGW uses <code class="i">-fopenmp</code></li>
+      </ul></div>
+      <div><h4>Runtime · hardware</h4><ul>
+        <li><b>x86-64 CPU</b> with <b>AVX2</b>, <b>FMA</b> and <b>F16C</b>. The build compiles with <code class="i">-mavx2 -mfma -mf16c</code></li>
+        <li>Enough RAM for the pages of the model you touch</li>
+        <li>CPU only: there is no GPU backend</li>
+      </ul></div>
+      <div><h4>Optional</h4><ul>
+        <li><b>GoogleTest</b>: fetched automatically by CMake (<code class="i">FetchContent</code>)</li>
+        <li><code class="i">-DTURBO_NATIVE=OFF</code>: generic AVX2 instead of <code class="i">-march=native</code></li>
+        <li><code class="i">-DTURBO_BUILD_TESTS=OFF</code>: skip GoogleTest</li>
+      </ul></div>
+    </div>
+
+    <div class="steps-doc">
+      <div class="step-doc"><div>
+        <h4>Clone the repository</h4>
+        <p>URL taken from the project's git remote.</p>
+        <div class="code"><div class="code-h"><span>bash</span><button class="mini copy" data-copy="git clone https://github.com/rithvik-708/turbo.cpp.git&#10;cd turbo.cpp">copy</button></div>
+<pre><code><span class="k">git</span> clone <span class="s">https://github.com/rithvik-708/turbo.cpp.git</span>
+<span class="k">cd</span> turbo.cpp</code></pre></div>
+      </div></div>
+
+      <div class="step-doc"><div>
+        <h4>Configure, build and test</h4>
+        <p>Verbatim from the README.</p>
+        <div class="code"><div class="code-h">
+          <div class="seg" role="tablist" aria-label="Platform" id="osTabs"><button role="tab" aria-selected="true" data-os="nix">Linux / macOS (x86-64)</button><button role="tab" aria-selected="false" data-os="win">Windows (MSYS2 UCRT64)</button></div>
+          <button class="mini copy" id="buildCopy" data-copy="">copy</button></div>
+<pre id="build-nix"><code><span class="k">cmake</span> -S . -B build -DCMAKE_BUILD_TYPE=Release
+<span class="k">cmake</span> --build build -j
+<span class="k">ctest</span> --test-dir build --output-on-failure</code></pre>
+<pre id="build-win" hidden><code><span class="k">pacman</span> -S mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja
+<span class="k">cmake</span> -S . -B build-mingw -G Ninja -DCMAKE_BUILD_TYPE=Release
+<span class="k">cmake</span> --build build-mingw -j
+<span class="k">ctest</span> --test-dir build-mingw --output-on-failure</code></pre></div>
+        <p class="small">MinGW executables are linked statically (<code class="i">-static</code>), so <code class="i">turbo_chat.exe</code> runs without MSYS2 on <code class="i">PATH</code>.</p>
+      </div></div>
+
+      <div class="step-doc"><div>
+        <h4>Load a GGUF model and run a prompt</h4>
+        <p>The chat template is detected and applied automatically.</p>
+        <div class="code"><div class="code-h"><span>bash</span><button class="mini copy" data-copy='turbo_chat -m Llama-3.2-1B-Instruct-Q8_0.gguf -p "Why is the sky blue?"'>copy</button></div>
+<pre><code><span class="c"># single prompt (chat template applied automatically)</span>
+<span class="k">turbo_chat</span> -m <span class="f">Llama-3.2-1B-Instruct-Q8_0.gguf</span> -p <span class="s">"Why is the sky blue?"</span></code></pre></div>
+      </div></div>
+
+      <div class="step-doc"><div>
+        <h4>Start an interactive chat</h4>
+        <p>The KV cache persists across turns. Type <code class="i">/reset</code> to clear it, <code class="i">/exit</code> to quit.</p>
+        <div class="code"><div class="code-h"><span>bash</span><button class="mini copy" data-copy="turbo_chat -m tinyllama-1.1b-chat-v1.0.Q4_0.gguf -i --temp 0.7">copy</button></div>
+<pre><code><span class="c"># interactive multi-turn chat (KV cache persists across turns)</span>
+<span class="k">turbo_chat</span> -m <span class="f">tinyllama-1.1b-chat-v1.0.Q4_0.gguf</span> -i --temp 0.7</code></pre></div>
+      </div></div>
+
+      <div class="step-doc"><div>
+        <h4>Raw completion, tools and profiling</h4>
+        <p>Paths for the tools are relative to the repository root after building.</p>
+        <div class="code"><div class="code-h"><span>bash</span><button class="mini copy" data-copy='turbo_chat -m model.gguf --raw -p "The three primary colors are" -n 64 --temp 0&#10;build/run_loader model.gguf&#10;build/run_loader model.gguf --dump-row blk.0.attn_q.weight 0&#10;build/run_generation model.gguf "Once upon a time" 32&#10;build/benchmark_gemm&#10;build/benchmark_quant&#10;TURBO_PROFILE=1 build/turbo_chat -m model.gguf -p "Hi" -n 64'>copy</button></div>
+<pre><code><span class="c"># raw completion without a chat template, greedy, 64 tokens</span>
+<span class="k">turbo_chat</span> -m model.gguf --raw -p <span class="s">"The three primary colors are"</span> -n 64 --temp 0
+
+<span class="k">build/run_loader</span> model.gguf                                   <span class="c"># metadata + tensor table</span>
+<span class="k">build/run_loader</span> model.gguf --dump-row blk.0.attn_q.weight 0  <span class="c"># dequantized weight row</span>
+<span class="k">build/run_generation</span> model.gguf <span class="s">"Once upon a time"</span> 32         <span class="c"># minimal library example</span>
+<span class="k">build/benchmark_gemm</span>                                           <span class="c"># FP32 packed GEMM throughput</span>
+<span class="k">build/benchmark_quant</span>                                          <span class="c"># FP32 vs Q8_0 vs Q4_0 GEMV bandwidth</span>
+TURBO_PROFILE=1 <span class="k">build/turbo_chat</span> -m model.gguf -p <span class="s">"Hi"</span> -n 64   <span class="c"># per-op profile</span></code></pre></div>
+        <p class="small">On laptops with hybrid CPUs, decode speed depends heavily on power and thermal state. <code class="i">turbo_chat</code> opts out of Windows EcoQoS throttling automatically. Setting <code class="i">OMP_WAIT_POLICY=passive</code> or tuning <code class="i">-t</code> can help further.</p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= ROADMAP ================= -->
+<section id="roadmap" aria-labelledby="road-title">
+  <div class="wrap">
+    <div class="sec-head">
+      <div class="sec-index"><b>09</b>Roadmap</div>
+      <div>
+        <h2 id="road-title" class="split">What exists, and what could come next.</h2>
+        <p class="lead rv">Everything on the left is implemented in the repository today. Everything on the right is a <em>proposed direction</em>, not a committed plan and not yet built.</p>
+      </div>
+    </div>
+    <div class="road-groups"><span class="tag ok">● implemented</span><span class="tag prop">○ proposed direction</span></div>
+    <div class="road" tabindex="0" aria-label="Roadmap timeline, scrollable">
+      <div class="road-track" id="roadTrack"></div>
+    </div>
+  </div>
+</section>
+
+<section class="cta-end" aria-labelledby="end-title">
+  <div class="wrap">
+    <div class="eyebrow">MIT licensed · C++20 · no framework</div>
+    <h2 id="end-title" class="split" style="margin:20px 0 28px">Read the source. Build it. Run a model on your own CPU.</h2>
+    <div class="hero-ctas">
+      <a class="btn primary magnetic" href="https://github.com/rithvik-708/turbo.cpp" target="_blank" rel="noopener">View on GitHub <span class="arr">↗</span></a>
+      <a class="btn magnetic" href="#docs">Installation guide</a>
+      <a class="btn magnetic" href="#architecture">Explore architecture</a>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <div><span class="mono">Turbo.cpp</span> · MIT License · A from-scratch Transformer inference engine modeled after llama.cpp and PyTorch's ATen.</div>
+    <nav aria-label="Footer">
+      <a href="https://github.com/rithvik-708/turbo.cpp" target="_blank" rel="noopener">GitHub</a>
+      <a href="https://github.com/rithvik-708/turbo.cpp#readme" target="_blank" rel="noopener">README</a>
+      <a href="https://github.com/rithvik-708/turbo.cpp/blob/main/LICENSE" target="_blank" rel="noopener">License</a>
+    </nav>
+  </div>
+</footer>
+
+<script>
+(() => {
+'use strict';
+/* ============================================================
+   Utilities
+   ============================================================ */
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const RM = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const FINE = matchMedia('(hover: hover) and (pointer: fine)').matches;
+const isMobile = () => innerWidth < 768;
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function h(tag, cls, html) { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; }
+function onVisible(el, cb, margin = '0px') {
+  if (!('IntersectionObserver' in window)) { cb(true); return; }
+  new IntersectionObserver(es => es.forEach(e => cb(e.isIntersecting)), { rootMargin: margin }).observe(el);
+}
+const sleep = ms => new Promise(r => setTimeout(r, RM ? Math.min(ms, 30) : ms));
+const C = { accent: '#73E6B5', accent2: '#67B7FF', warn: '#F5C26B', bad: '#F38B8B', dim: '#64748B', muted: '#94A3B8', text: '#F1F5F9', border: 'rgba(255,255,255,.09)' };
+
+/* ============================================================
+   Navigation
+   ============================================================ */
+const nav = $('#nav');
+const navLinks = $('#navLinks');
+const menuBtn = $('#menuBtn');
+const setScrolled = () => nav.classList.toggle('scrolled', scrollY > 10);
+menuBtn.addEventListener('click', () => {
+  const open = navLinks.classList.toggle('open');
+  menuBtn.setAttribute('aria-expanded', String(open));
+  menuBtn.textContent = open ? 'CLOSE' : 'MENU';
+});
+$$('a', navLinks).forEach(a => a.addEventListener('click', () => {
+  navLinks.classList.remove('open'); menuBtn.setAttribute('aria-expanded', 'false'); menuBtn.textContent = 'MENU';
+}));
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && navLinks.classList.contains('open')) { menuBtn.click(); menuBtn.focus(); } });
+const sectionIds = ['overview','why','architecture','demo','performance','models','benchmarks','docs'];
+const linkFor = {}; $$('a', navLinks).forEach(a => linkFor[a.getAttribute('href').slice(1)] = a);
+let navTick = false;
+function updateActive() {
+  navTick = false; setScrolled();
+  const y = innerHeight * 0.35; let cur = null;
+  for (const id of sectionIds) { const s = document.getElementById(id); if (s && s.getBoundingClientRect().top <= y) cur = id; }
+  for (const id in linkFor) {
+    const on = id === cur; linkFor[id].classList.toggle('active', on);
+    on ? linkFor[id].setAttribute('aria-current', 'location') : linkFor[id].removeAttribute('aria-current');
+  }
+}
+addEventListener('scroll', () => { if (!navTick) { navTick = true; requestAnimationFrame(updateActive); } }, { passive: true });
+updateActive();
+
+/* ============================================================
+   Layered text reveals
+   ============================================================ */
+$$('.split').forEach(el => {
+  const walk = node => [...node.childNodes].forEach(n => {
+    if (n.nodeType === 3) {
+      const frag = document.createDocumentFragment();
+      n.textContent.split(/(\s+)/).forEach(part => {
+        if (!part) return;
+        if (/^\s+$/.test(part)) { frag.appendChild(document.createTextNode(part)); return; }
+        const w = h('span', 'w'); const i = h('span'); i.textContent = part; w.appendChild(i); frag.appendChild(w);
+      });
+      n.replaceWith(frag);
+    } else if (n.nodeType === 1) walk(n);
+  });
+  walk(el);
+  $$('.w>span', el).forEach((s, i) => s.style.transitionDelay = (i * 0.045) + 's');
+});
+if (RM || !('IntersectionObserver' in window)) $$('.rv,.split').forEach(e => e.classList.add('in'));
+else {
+  const rio = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { e.target.classList.add('in'); rio.unobserve(e.target); } }), { rootMargin: '0px 0px -8% 0px' });
+  $$('.rv,.split').forEach(e => rio.observe(e));
+}
+
+/* ============================================================
+   Hover effects: magnetic CTAs, spotlight borders, tilt
+   ============================================================ */
+if (FINE && !RM) {
+  $$('.magnetic').forEach(b => {
+    b.style.transition = 'transform .3s cubic-bezier(.2,.7,.2,1), border-color .2s, background .2s';
+    b.addEventListener('pointermove', e => {
+      const r = b.getBoundingClientRect();
+      b.style.setProperty('--mx', ((e.clientX - r.left - r.width / 2) * 0.22).toFixed(1) + 'px');
+      b.style.setProperty('--my', ((e.clientY - r.top - r.height / 2) * 0.3).toFixed(1) + 'px');
+    });
+    b.addEventListener('pointerleave', () => { b.style.setProperty('--mx', '0px'); b.style.setProperty('--my', '0px'); });
+  });
+  $$('.tilt').forEach(c => {
+    c.addEventListener('pointermove', e => {
+      const r = c.getBoundingClientRect(); const x = (e.clientX - r.left) / r.width - .5, y = (e.clientY - r.top) / r.height - .5;
+      c.style.transform = `perspective(1000px) rotateX(${(-y * 2.5).toFixed(2)}deg) rotateY(${(x * 2.5).toFixed(2)}deg)`;
+    });
+    c.addEventListener('pointerleave', () => c.style.transform = '');
+  });
+}
+$$('.spot').forEach(c => c.addEventListener('pointermove', e => {
+  const r = c.getBoundingClientRect(); c.style.setProperty('--px', (e.clientX - r.left) + 'px'); c.style.setProperty('--py', (e.clientY - r.top) + 'px');
+}));
+
+/* ============================================================
+   Copy to clipboard
+   ============================================================ */
+async function copyText(text, btn) {
+  try { await navigator.clipboard.writeText(text); }
+  catch { const ta = h('textarea'); ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0'; document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); } catch {} ta.remove(); }
+  if (btn) { const t = btn.textContent; btn.textContent = 'copied'; btn.classList.add('done'); setTimeout(() => { btn.textContent = t; btn.classList.remove('done'); }, 1400); }
+}
+document.addEventListener('click', e => { const b = e.target.closest('.copy'); if (b) copyText(b.dataset.copy, b); });
+
+/* ============================================================
+   HERO — pipeline visualization + boot sequence
+   ============================================================ */
+const STAGES = [
+  { t: 'GGUF Model', s: '*.gguf · GGUF v2 / v3', m: 'loader/gguf_loader', d: 'One file holds a header, typed key-value metadata (architecture, hyper-parameters, vocabulary, chat template), a tensor directory and aligned weight data.' },
+  { t: 'Memory Mapping', s: 'MmapFile · mmap / MapViewOfFile', m: 'loader/mmap_file.hpp', d: 'The file is mapped read-only into the address space. Pages fault in on first touch, and the weights are never copied into a separate heap buffer.' },
+  { t: 'Tensor Runtime', s: 'Storage · strided Tensor views', m: 'tensor/tensor.hpp', d: 'Every weight becomes a Tensor view (shape, strides, offset, dtype) over the mapping. Reshape, transpose, slice and broadcast only change metadata.' },
+  { t: 'Optimized Kernels', s: 'AVX2 · FMA · F16C · OpenMP', m: 'tensor/quant_math.hpp', d: 'Row-wise GEMM/GEMV over FP32, FP16, Q8_0, Q4_0, Q4_K and Q6_K weights. Each format has a scalar reference kernel and an AVX2 kernel, parallelized over row chunks.' },
+  { t: 'Transformer Layers', s: 'RMSNorm · GQA · RoPE · SwiGLU', m: 'nn/transformer_block', d: 'block_count pre-norm decoder blocks: RMSNorm → grouped-query attention with rotary embeddings → residual add → RMSNorm → SwiGLU → residual add.' },
+  { t: 'KV Cache', s: '[ctx, n_kv_head, head_dim] · fp32', m: 'core/kv_cache', d: 'The keys and values of every processed position are appended per layer, so each decode step computes only the newest token.' },
+  { t: 'Generated Tokens', s: 'Sampler → UTF-8 stream', m: 'core/sampler · core/generate', d: 'Logits for the last position go through repetition penalty and then greedy or temperature → top-k → top-p sampling. Tokens stream out through a UTF-8-safe decoder.' },
+];
+const pipeBody = $('#pipeBody'), pipeDesc = $('#pipeDesc'), pipeCanvas = $('#pipeCanvas');
+const stageEls = STAGES.map((s, i) => {
+  const b = h('button', 'stage' + (RM ? ' on' : ' pre'));
+  b.type = 'button';
+  b.innerHTML = `<span class="n">0${i + 1}</span><span class="t">${s.t}<small>${s.s}</small></span><span class="led" aria-hidden="true"></span>`;
+  b.setAttribute('aria-describedby', 'pipeDesc');
+  const show = () => { hot = i; stageEls.forEach((x, j) => x.classList.toggle('hot', j === i)); pipeDesc.innerHTML = `<b>${s.t}</b>${s.d} <code>${s.m}</code>`; };
+  b.addEventListener('mouseenter', show); b.addEventListener('focus', show); b.addEventListener('click', show);
+  pipeBody.appendChild(b);
+  return b;
+});
+let hot = -1;
+$('#pipe').addEventListener('mouseleave', () => { if (document.activeElement && stageEls.includes(document.activeElement)) return; hot = -1; stageEls.forEach(x => x.classList.remove('hot')); });
+
+// geometry
+let pts = [], segLen = [], totalLen = 0, stageD = [], cw = 0, ch = 0, centers = [];
+const pctx = pipeCanvas.getContext('2d');
+function measurePipe() {
+  const dpr = Math.min(devicePixelRatio || 1, 2);
+  cw = pipeBody.clientWidth; ch = pipeBody.clientHeight;
+  pipeCanvas.width = cw * dpr; pipeCanvas.height = ch * dpr; pctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  pts = []; centers = []; stageD = [];
+  stageEls.forEach(el => {
+    const x = el.offsetLeft + el.offsetWidth / 2, top = el.offsetTop, bot = el.offsetTop + el.offsetHeight;
+    pts.push([x, top + 4], [x, bot - 4]);
+    centers.push([x, (top + bot) / 2]);
+  });
+  segLen = []; totalLen = 0;
+  for (let i = 0; i < pts.length - 1; i++) { const l = Math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]); segLen.push(l); totalLen += l; }
+  let acc = 0; for (let i = 0; i < pts.length - 1; i++) { if (i % 2 === 0) stageD.push(acc); acc += segLen[i]; }
+  if (RM) drawPipe(0);
+}
+function pointAt(d) {
+  for (let i = 0; i < segLen.length; i++) {
+    if (d <= segLen[i]) { const t = d / segLen[i]; return [pts[i][0] + (pts[i + 1][0] - pts[i][0]) * t, pts[i][1] + (pts[i + 1][1] - pts[i][1]) * t, i]; }
+    d -= segLen[i];
+  }
+  const p = pts[pts.length - 1]; return [p[0], p[1], segLen.length - 1];
+}
+const particles = [];
+function seedParticles() {
+  particles.length = 0;
+  const n = isMobile() ? 12 : 26;
+  for (let i = 0; i < n; i++) particles.push({ d: Math.random() * totalLen, v: 38 + Math.random() * 46, s: Math.random() < .25 ? 3 : 2, c: Math.random() < .3 ? C.accent2 : C.accent });
+}
+const ledUntil = STAGES.map(() => 0);
+function drawPipe(dt) {
+  pctx.clearRect(0, 0, cw, ch);
+  // base path (connector segments only: odd segments link bottom of stage i → top of stage i+1)
+  pctx.lineWidth = 1;
+  for (let i = 1; i < pts.length - 1; i += 2) {
+    const a = pts[i], b = pts[i + 1], my = (a[1] + b[1]) / 2;
+    pctx.strokeStyle = (hot >= 0 && (i + 1) / 2 === hot) ? 'rgba(115,230,181,.7)' : 'rgba(255,255,255,.16)';
+    pctx.beginPath(); pctx.moveTo(a[0], a[1]); pctx.lineTo(a[0], my); pctx.lineTo(b[0], my); pctx.lineTo(b[0], b[1]); pctx.stroke();
+  }
+  if (RM) return;
+  const now = performance.now();
+  for (const p of particles) {
+    const prev = p.d;
+    p.d += p.v * dt * (hot >= 0 ? 1.5 : 1);
+    if (p.d > totalLen) p.d -= totalLen;
+    for (let k = 0; k < stageD.length; k++) if (prev < stageD[k] && p.d >= stageD[k]) ledUntil[k] = now + 260;
+    const [x, y, seg] = pointAt(p.d);
+    if (seg % 2 === 0) continue; // inside a stage box: hidden ("processing")
+    const a = pts[seg], b = pts[seg + 1], my = (a[1] + b[1]) / 2;
+    // follow the orthogonal elbow
+    const t = (p.d - stageDOf(seg)) / segLen[seg];
+    let px, py;
+    const l1 = Math.abs(my - a[1]), l2 = Math.abs(b[0] - a[0]), l3 = Math.abs(b[1] - my), L = l1 + l2 + l3, q = t * L;
+    if (q < l1) { px = a[0]; py = a[1] + q; } else if (q < l1 + l2) { px = a[0] + Math.sign(b[0] - a[0]) * (q - l1); py = my; } else { px = b[0]; py = my + (q - l1 - l2); }
+    pctx.fillStyle = p.c; pctx.globalAlpha = .9;
+    pctx.fillRect(px - p.s / 2, py - p.s / 2, p.s, p.s);
+    pctx.globalAlpha = .18; pctx.fillRect(px - p.s * 2, py - p.s * 2, p.s * 4, p.s * 4);
+    pctx.globalAlpha = 1;
+  }
+  stageEls.forEach((el, k) => { const on = now < ledUntil[k] || k === hot; if (el._on !== on) { el._on = on; el.classList.toggle('on', on); } });
+}
+function stageDOf(seg) { let acc = 0; for (let i = 0; i < seg; i++) acc += segLen[i]; return acc; }
+let pipeRun = false, pipeLast = 0;
+function pipeLoop(t) { if (!pipeRun) return; const dt = Math.min(.05, (t - pipeLast) / 1000 || 0); pipeLast = t; drawPipe(dt); requestAnimationFrame(pipeLoop); }
+// cursor-reactive nodes
+if (FINE && !RM) {
+  $('#pipe').addEventListener('pointermove', e => {
+    const r = pipeBody.getBoundingClientRect(); const mx = e.clientX - r.left, my = e.clientY - r.top;
+    stageEls.forEach((el, i) => {
+      const [cx, cy] = centers[i] || [0, 0]; const dx = mx - cx, dy = my - cy, d = Math.hypot(dx, dy), f = Math.max(0, 1 - d / 260);
+      el.style.setProperty('--tx', (dx * .035 * f).toFixed(1) + 'px'); el.style.setProperty('--ty', (dy * .05 * f).toFixed(1) + 'px');
+    });
+  });
+  $('#pipe').addEventListener('pointerleave', () => stageEls.forEach(el => { el.style.setProperty('--tx', '0px'); el.style.setProperty('--ty', '0px'); }));
+}
+// boot
+const bootEl = $('#boot');
+const BOOT = [
+  ['ok', 'conceptual boot'], ['map', 'MmapFile        model.gguf → read-only mapping'], ['parse', 'GGUFLoader      header · KV metadata · tensor directory'],
+  ['bind', 'get_tensor()    views bound to mapped weights'], ['ready', 'runtime ready   waiting for a prompt'],
+];
+async function boot() {
+  measurePipe(); seedParticles();
+  if (RM) { bootEl.innerHTML = BOOT.map(b => `<span class="ok">[${b[0]}]</span> ${esc(b[1])}`).join('<br>'); return; }
+  stageEls.forEach((el, i) => setTimeout(() => el.classList.remove('pre'), 180 + i * 110));
+  let html = '';
+  for (const [tag, line] of BOOT) {
+    const head = `<span class="ok">[${tag}]</span> `;
+    for (let i = 1; i <= line.length; i += 3) { bootEl.innerHTML = html + head + esc(line.slice(0, i)) + '<span class="cursor"></span>'; await sleep(12); }
+    html += head + esc(line) + '<br>'; bootEl.innerHTML = html + '<span class="cursor"></span>'; await sleep(140);
+  }
+}
+if ('ResizeObserver' in window) new ResizeObserver(() => { measurePipe(); }).observe(pipeBody); else addEventListener('resize', measurePipe);
+onVisible($('#pipe'), v => { if (RM) { drawPipe(0); return; } pipeRun = v; if (v) { pipeLast = performance.now(); requestAnimationFrame(pipeLoop); } });
+(document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve()).then(boot);
+
+/* ============================================================
+   L1 — Tensor views
+   ============================================================ */
+const TV = {
+  base:    { shape: [4, 6], strides: [6, 1], off: 0, label: 'x', contig: true, note: 'A contiguous, row-major view over the whole Storage.' },
+  t:       { shape: [6, 4], strides: [1, 6], off: 0, label: 'x.transpose(0,1)', contig: false, note: 'Shape and strides swap: same Storage, no copy. The view is no longer contiguous, so contiguous() would copy it via the strided walker.' },
+  slice:   { shape: [2, 6], strides: [6, 1], off: 6, label: 'x.slice(0,1,3)', contig: true, note: 'Rows 1 and 2. The offset advances by 1 × stride[0] = 6 elements, and nothing is copied.' },
+  reshape: { shape: [3, 8], strides: [8, 1], off: 0, label: 'x.reshape({3,8})', contig: true, note: 'The input is contiguous, so reshape only rewrites shape and strides.' },
+};
+const tvGrid = $('#tvGrid'), tvMem = $('#tvMem'), tvInfo = $('#tvInfo');
+const memCells = [];
+for (let i = 0; i < 24; i++) { const c = h('i'); c.textContent = i; tvMem.appendChild(c); memCells.push(c); }
+function renderTV(key) {
+  const v = TV[key]; tvGrid.innerHTML = '';
+  tvGrid.style.gridTemplateColumns = `repeat(${v.shape[1]}, auto)`;
+  const inView = new Set();
+  for (let r = 0; r < v.shape[0]; r++) for (let c = 0; c < v.shape[1]; c++) {
+    const idx = v.off + r * v.strides[0] + c * v.strides[1]; inView.add(idx);
+    const cell = h('div', 'cell'); cell.textContent = idx; cell.title = `[${r},${c}] → storage[${idx}]`;
+    cell.addEventListener('mouseenter', () => { cell.classList.add('x'); memCells[idx].classList.add('x'); tvInfo.querySelector('[data-k=el]').textContent = `[${r},${c}] → ${v.off} + ${r}·${v.strides[0]} + ${c}·${v.strides[1]} = ${idx}`; });
+    cell.addEventListener('mouseleave', () => { cell.classList.remove('x'); memCells[idx].classList.remove('x'); });
+    tvGrid.appendChild(cell);
+  }
+  memCells.forEach((m, i) => m.classList.toggle('in', inView.has(i)));
+  tvInfo.innerHTML = `<dt>view</dt><dd>${v.label}</dd><dt>shape</dt><dd>[${v.shape}]</dd><dt>strides</dt><dd>{${v.strides}}</dd><dt>offset</dt><dd>${v.off}</dd><dt>contiguous</dt><dd>${v.contig}</dd><dt>cost</dt><dd>O(1) metadata</dd><dt>element</dt><dd data-k="el">hover a cell</dd>`;
+    $('#tvCopy').textContent = v.contig ? 'no copy · contiguous' : 'no copy · non-contiguous';
+  tvInfo.parentElement.querySelector('p')?.remove();
+  tvInfo.parentElement.appendChild(Object.assign(h('p', 'small', esc(v.note)), { style: 'margin-top:10px' }));
+}
+$$('#tvOps button').forEach(b => b.addEventListener('click', () => { $$('#tvOps button').forEach(x => x.setAttribute('aria-pressed', String(x === b))); renderTV(b.dataset.op); }));
+renderTV('base');
+
+/* ============================================================
+   L1 — Row-wise GEMM
+   ============================================================ */
+const MM = { M: 4, K: 8, N: 6 };
+const mmEl = $('#mm'), mmInfo = $('#mmInfo');
+const grids = {};
+function makeGrid(name, rows, cols, label, info) {
+  const wrap = h('div', 'mx'); const g = h('div', 'cells'); g.style.gridTemplateColumns = `repeat(${cols}, auto)`;
+  const cells = [];
+  for (let r = 0; r < rows; r++) { cells.push([]); for (let c = 0; c < cols; c++) { const d = h('div', 'cell'); g.appendChild(d); cells[r].push(d); } }
+  const lb = h('button', 'lbl mini', label); lb.type = 'button'; lb.style.border = '0';
+  const showInfo = () => { mmInfo.innerHTML = info; };
+  lb.addEventListener('click', showInfo); lb.addEventListener('focus', showInfo); g.addEventListener('mouseenter', showInfo);
+  wrap.append(g, lb); grids[name] = cells; return wrap;
+}
+const INFO_X = `<h4>X · activations [M=4, K=8] fp32</h4><dl><dt>layout</dt><dd>row-major, strides {K, 1}</dd><dt>on entry</dt><dd>quantized once per call: Q8_0 blocks (Q8_K for K-quant weights)</dd></dl>`;
+const INFO_W = `<h4>W · weight, GGML ne = [in=8, out=6]</h4><dl><dt>strides</dt><dd>{1, in}: memory is [out][in], one row per output feature</dd><dt>storage</dt><dd>external pointer into the mmap, never dequantized to the heap</dd><dt>here</dt><dd>1 cell = one 32-weight block</dd></dl>`;
+const INFO_Y = `<h4>Y · output [M=4, N=6] fp32</h4><dl><dt>op</dt><dd>Y[i,j] = dot(X row i, W row j)</dd><dt>parallel</dt><dd>W rows in chunks of 16 · OpenMP schedule(dynamic)</dd></dl>`;
+mmEl.append(makeGrid('X', MM.M, MM.K, 'X [4×8]', INFO_X), h('span', 'op', '·'), makeGrid('W', MM.N, MM.K, 'W [6×8] (Wᵀ)', INFO_W), h('span', 'op', '='), makeGrid('Y', MM.M, MM.N, 'Y [4×6]', INFO_Y));
+function mmClear() { ['X', 'W', 'Y'].forEach(n => grids[n].flat().forEach(c => c.classList.remove('r', 'c', 'x'))); }
+function mmHi(i, j, auto) {
+  mmClear();
+  grids.X[i].forEach(c => c.classList.add('r'));
+  grids.W[j].forEach(c => c.classList.add('c'));
+  grids.Y[i][j].classList.add('x');
+  if (!auto) mmInfo.innerHTML = `<h4>Y[${i},${j}] = Σₖ X[${i},k] · W[${j},k]</h4>X row ${i} (blue) is dotted with W row ${j} (green). The kernel walks W row ${j} block by block, straight from the mapping: for Q8_0 it multiplies 32 int8 quants against the Q8_0-quantized activation block and scales by both fp16 scales. Every Y cell is independent, which is why rows parallelize cleanly.`;
+}
+grids.Y.forEach((row, i) => row.forEach((c, j) => { c.addEventListener('mouseenter', () => { mmHover = true; mmHi(i, j); }); }));
+let mmHover = false, mmT = 0, mmIdx = 0, mmVis = false;
+mmEl.addEventListener('mouseleave', () => { mmHover = false; });
+mmInfo.innerHTML = INFO_Y;
+function mmAuto() { if (!mmVis || mmHover || RM) return; mmIdx = (mmIdx + 1) % (MM.M * MM.N); mmHi(Math.floor(mmIdx / MM.N), mmIdx % MM.N, true); }
+onVisible(mmEl, v => { mmVis = v; clearInterval(mmT); if (v && !RM) mmT = setInterval(mmAuto, 650); });
+if (RM) mmHi(0, 0, true);
+
+/* ============================================================
+   L2 — GGUF loader
+   ============================================================ */
+const GG = {
+  header: ['Header', 'The magic bytes <code>GGUF</code>, the version (only 2 and 3 are accepted, anything else is rejected), the tensor count and the KV count.'],
+  kv: ['KV metadata', 'Typed key-value pairs: <code>general.architecture</code>, then <code>&lt;arch&gt;.block_count</code>, <code>embedding_length</code>, <code>feed_forward_length</code>, <code>attention.head_count{,_kv}</code>, <code>attention.layer_norm_rms_epsilon</code>, <code>rope.freq_base</code>, <code>rope.dimension_count</code>. Also the <code>tokenizer.ggml.*</code> vocabulary and <code>tokenizer.chat_template</code>.'],
+  info: ['Tensor info', 'One entry per tensor: name, dimensions (<code>ne</code>), GGML type and offset into the data section. Types other than F32, F16, Q8_0, Q4_0, Q4_K and Q6_K throw <code>Unsupported GGUF tensor type</code>.'],
+  pad: ['Alignment padding', '<code>data_offset</code> is rounded up to the file\'s alignment so that every tensor starts on an aligned address.'],
+  data: ['Tensor data', '<code>get_tensor(name)</code> returns a <code>Tensor</code> whose <code>Storage</code> wraps <code>base + data_offset + offset</code>. It is a view into the mapping, not a copy.'],
+};
+const ggInfo = $('#ggInfo'), fbar = $('#fbar');
+function ggShow(r) { $$('button', fbar).forEach(b => b.classList.toggle('sel', b.dataset.r === r)); ggInfo.innerHTML = `<h4>${GG[r][0]}</h4>${GG[r][1]}`; }
+$$('button', fbar).forEach(b => { b.addEventListener('click', () => ggShow(b.dataset.r)); b.addEventListener('mouseenter', () => ggShow(b.dataset.r)); b.addEventListener('focus', () => ggShow(b.dataset.r)); });
+ggShow('header');
+const ggSteps = $$('#ggSteps span');
+const GG_SEQ = [
+  [null, 'GGUF file: a single binary on disk. Nothing has been read yet.'],
+  [null, 'Memory mapping: <code>MmapFile</code> maps the whole file read-only. This reserves addresses, it does not read data.'],
+  ['kv', 'Metadata parsing: the header and KV pairs are read through the mapping, and hyper-parameters come from the <code>&lt;arch&gt;.*</code> keys.'],
+  ['info', 'Tensor offsets: the tensor directory gives each tensor\'s type, shape and offset. Data starts at the aligned <code>data_offset</code>.'],
+  ['data', 'Tensor views: each weight is bound as a strided <code>Tensor</code> pointing into the mapped range. No weight bytes are copied.'],
+];
+let ggBusy = false;
+$('#ggPlay').addEventListener('click', async () => {
+  if (ggBusy) return; ggBusy = true;
+  for (let i = 0; i < GG_SEQ.length; i++) {
+    ggSteps.forEach((s, j) => s.classList.toggle('on', j <= i));
+    $$('button', fbar).forEach(b => b.classList.toggle('sel', GG_SEQ[i][0] ? b.dataset.r === GG_SEQ[i][0] || (i === 2 && b.dataset.r === 'header') : i === 0));
+    $('#vmapSvg').style.opacity = i === 0 ? .25 : 1;
+    $('#views').style.opacity = i === 4 ? 1 : .2;
+    ggInfo.innerHTML = `<h4>Step ${i + 1} / 5</h4>${GG_SEQ[i][1]}`;
+    await sleep(1500);
+  }
+  $('#vmapSvg').style.opacity = 1; $('#views').style.opacity = 1; ggBusy = false;
+});
+$('#vmapSvg').style.transition = 'opacity .5s'; $('#views').style.transition = 'opacity .5s';
+
+/* ============================================================
+   L3 — Transformer block explorer
+   ============================================================ */
+const COMP = {
+  embed: ['Input embeddings', 'Looks up one row of <code>token_embd.weight</code> per token id and dequantizes it to FP32.', 'Turns discrete token ids into vectors the network can compute with.', 'The first op of every forward pass. Its output is the hidden state <em>x</em> that flows through the residual stream.', 'nn/embedding · <code>Embedding::lookup_row</code>'],
+  rms1: ['RMSNorm (attn_norm)', 'Scales <em>x</em> by 1/√(mean(x²) + ε), then by a learned per-channel weight.', 'Keeps activations in a stable range. It is cheaper than LayerNorm because it skips mean subtraction.', 'Pre-norm before attention. ε is read from <code>attention.layer_norm_rms_epsilon</code>.', 'nn/rmsnorm · <code>RMSNorm</code>'],
+  qkv: ['Q · K · V projections', 'Three <code>Linear</code> layers (<code>attn_q</code>, <code>attn_k</code>, <code>attn_v</code>) project the normalized state into queries, keys and values.', 'Attention compares queries against keys and mixes values according to the result.', 'With GQA, K and V have fewer heads (<code>head_count_kv</code>) than Q.', 'nn/linear · nn/attention'],
+  rope: ['RoPE: rotary positional embedding', 'Rotates pairs of dimensions in Q and K by an angle that depends on the token\'s position.', 'Encodes relative position directly in the q·k dot product, with no learned position table.', 'One precomputed cos/sin table, sized to <code>--ctx-size</code>, is shared by all layers. GGUF <code>llama</code> uses adjacent (2i, 2i+1) pairs, and <code>rope_freqs.weight</code> factors are applied when present.', 'nn/rope · <code>RoPE::apply_in_place</code>'],
+  kvc: ['KV cache append', 'Writes this step\'s K and V rows at the current cache length for this layer.', 'Later tokens can attend to earlier ones without recomputing them.', 'Prefill writes many rows per call. Each decode step writes exactly one row per layer.', 'core/kv_cache · <code>KVCache</code>'],
+  gqa: ['Grouped-query attention scores', 'Computes q·k / √head_dim against every cached position, with a causal mask.', 'Sharing a KV head across several query heads shrinks the KV cache and memory traffic.', 'Query head <em>h</em> reads KV head <code>h / (n_head / n_head_kv)</code>.', 'nn/attention · <code>MultiHeadAttention</code>'],
+  softmax: ['Softmax', 'Turns scores into weights that sum to 1, subtracting the row maximum first.', 'Subtracting the max prevents overflow in exp(), which keeps the result numerically stable.', 'The weights then mix the value vectors into each head\'s output.', 'nn/softmax · <code>Softmax</code> (tested: <code>NumericallyStableSoftmax</code>)'],
+  oproj: ['Output projection', 'A <code>Linear</code> layer (<code>attn_output</code>) maps the concatenated heads back to the hidden size.', 'Lets the heads\' outputs combine before rejoining the residual stream.', 'Its result is added to <em>x</em> by the residual connection.', 'nn/linear · nn/attention'],
+  res: ['Residual connection', 'Adds a sublayer\'s output back onto its own input.', 'Lets information flow through deep stacks, since each block only adds a correction.', '<em>x = x + Attn(RMSNorm(x))</em>, then <em>x = x + FFN(RMSNorm(x))</em>.', 'nn/transformer_block · <code>TransformerBlock</code>'],
+  rms2: ['RMSNorm (ffn_norm)', 'The same normalization, applied before the feed-forward network.', 'Each branch sees a normalized input while the residual stream itself stays untouched.', 'It uses its own learned weight, <code>ffn_norm</code>.', 'nn/rmsnorm · <code>RMSNorm</code>'],
+  swiglu: ['SwiGLU feed-forward', '<code>down(silu(gate(x)) · up(x))</code>: two parallel projections, one gated by SiLU, then projected back down.', 'A gated MLP. It is the feed-forward variant LLaMA models were trained with.', 'Its hidden width is <code>feed_forward_length</code>. It acts on each position independently.', 'nn/ffn · <code>FeedForward</code>, nn/swiglu · <code>SwiGLU</code>'],
+  next: ['Next layer', 'The block\'s output becomes the input of <code>blk.i+1</code>.', 'Stacking identical blocks with different weights builds depth.', 'After the last block come <code>output_norm</code> and the output projection, and logits are computed for the last position only.', 'model/minigpt · <code>MiniGPT::run_layers</code>'],
+};
+const tbInfo = $('#tbInfo'), tbBar = $('#tbTitleBar');
+function tbShow(k, btn) {
+  const c = COMP[k]; $$('#tb .node').forEach(n => n.classList.toggle('sel', n === btn));
+  tbBar.textContent = c[0];
+  tbInfo.innerHTML = `<h4>${c[0]}</h4><dl><dt>What it does</dt><dd>${c[1]}</dd><dt>Why it exists</dt><dd>${c[2]}</dd><dt>Role</dt><dd>${c[3]}</dd><dt>Module</dt><dd><code>${c[4].replace(/<\/?code>/g, '')}</code></dd></dl>`;
+}
+$$('#tb .node').forEach(n => n.addEventListener('click', () => tbShow(n.dataset.c, n)));
+tbShow('rope', $('#tb .node.rope'));
+function layoutSkips() {
+  const tb = $('#tb'); const nodes = $$('.node.res', tb); const emb = $('.node[data-c=embed]', tb);
+  const mid = el => el.offsetTop + el.offsetHeight / 2;
+  const s1 = $('#skip1'), s2 = $('#skip2');
+  s1.style.top = mid(emb) + 'px'; s1.style.height = (mid(nodes[0]) - mid(emb)) + 'px';
+  s2.style.top = (mid(nodes[0]) + 4) + 'px'; s2.style.height = (mid(nodes[1]) - mid(nodes[0]) - 4) + 'px';
+}
+if ('ResizeObserver' in window) new ResizeObserver(layoutSkips).observe($('#tb')); else addEventListener('resize', layoutSkips);
+layoutSkips();
+
+/* ============================================================
+   L4 — Decoder stack
+   ============================================================ */
+const stackEl = $('#stack');
+const io = (t, r) => { const d = h('div', 's io'); d.innerHTML = `<span>${t}</span><span>${r || ''}</span>`; return d; };
+stackEl.append(io('logits (last position only)', 'vocab'), io('output.weight · lm_head', 'tied → token_embd if absent'), io('output_norm', 'RMSNorm'));
+const blockBtns = [];
+['blk.N-1', '…', 'blk.3', 'blk.2', 'blk.1', 'blk.0'].forEach(n => {
+  if (n === '…') { stackEl.appendChild(h('div', 'gap', '⋮ block_count blocks, read from GGUF')); return; }
+  const b = h('button', 's'); b.type = 'button'; b.innerHTML = `<span>${n}</span><span>TransformerBlock</span>`; b.dataset.n = n;
+  b.addEventListener('click', () => selectBlock(b)); stackEl.appendChild(b); blockBtns.push(b);
+});
+stackEl.append(io('token_embd · Embedding', 'one row / token'), io('token ids', 'Tokenizer'));
+const blkTxt = $('#blkTxt'), blkSvg = $('#blkSvg');
+const BLK_TXT = {
+  all: 'The residual stream (blue) passes straight through each block. Two branches read a normalized copy of it and add their result back (green).',
+  attn: 'Attention mixes information across positions. It reads and appends to this block\'s own slice of the KV cache.',
+  ffn: 'SwiGLU runs on each position independently: the per-token computation of the block.',
+  res: 'The residual stream: x = x + Attn(RMSNorm(x)), then x = x + FFN(RMSNorm(x)).',
+  norm: 'Pre-norm: each branch normalizes its own input with RMSNorm. After the last block the stream is normalized once more by output_norm.',
+};
+let blkMode = 'all';
+function applyBlk() {
+  const all = blkMode === 'all';
+  $('#blkAttn').style.opacity = (all || blkMode === 'attn' || blkMode === 'res' || blkMode === 'norm') ? 1 : .2;
+  $('#blkFfn').style.opacity = (all || blkMode === 'ffn' || blkMode === 'res' || blkMode === 'norm') ? 1 : .2;
+  $$('rect', blkSvg).forEach(r => {
+    const isNorm = r.getAttribute('width') === '90', isBranch = r.getAttribute('width') === '110';
+    r.style.opacity = blkMode === 'norm' ? (isNorm ? 1 : .2) : blkMode === 'res' ? (isNorm || isBranch ? .25 : 1) : 1;
+  });
+  $$('text', blkSvg).forEach(t => t.style.opacity = blkMode === 'res' && !/x (in|out)|\+/.test(t.textContent) ? .3 : 1);
+  blkTxt.textContent = BLK_TXT[blkMode];
+}
+$$('#blkHi button').forEach(b => b.addEventListener('click', () => { $$('#blkHi button').forEach(x => x.setAttribute('aria-pressed', String(x === b))); blkMode = b.dataset.h; applyBlk(); }));
+function selectBlock(b) {
+  blockBtns.forEach(x => { x.classList.toggle('sel', x === b); x.setAttribute('aria-pressed', String(x === b)); });
+  const n = b.dataset.n;
+  $('#blkTitle').textContent = `${n} · inside the block`;
+  blkSvg.animate && !RM && blkSvg.animate([{ opacity: .3, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], { duration: 450, easing: 'cubic-bezier(.2,.7,.2,1)' });
+  blkTxt.textContent = `${n} has the same structure as every other block, with its own weights: ${n}.attn_norm, attn_q/k/v, attn_output, ffn_norm, ffn_gate/up/down. ` + BLK_TXT[blkMode];
+}
+$$('rect,text', blkSvg).forEach(e => e.style.transition = 'opacity .35s');
+$('#blkAttn').style.transition = $('#blkFfn').style.transition = 'opacity .35s';
+selectBlock(blockBtns[blockBtns.length - 1]);
+
+/* ============================================================
+   L5 — Generation loop + KV cache
+   ============================================================ */
+const KV_TOK = ['the', 'Ġsky', 'Ġis', 'Ġblue', 'Ġbecause', 'Ġof', '→ t6', '→ t7', '→ t8', '→ t9', '→ t10', '→ t11'];
+const PROMPT_N = 6, CHUNK = 4, COLS = 12;
+const kvGrid = $('#kvGrid');
+const kvRows = { tok: [], k: [], v: [] };
+[['tok', 'token'], ['k', 'K  ℓ'], ['v', 'V  ℓ']].forEach(([key, lab]) => {
+  const row = h('div', 'kv-row'); row.appendChild(h('span', 'h', lab));
+  for (let i = 0; i < COLS; i++) { const c = h('div', 'kv-c'); c.textContent = key === 'tok' ? 'pos ' + i : ''; row.appendChild(c); kvRows[key].push(c); }
+  kvGrid.appendChild(row);
+});
+const KV_STEPS = [];
+KV_STEPS.push({ phase: 'prefill', from: 0, to: CHUNK, loop: [0, 1, 2, 3, 4, 5], txt: `<strong>Prefill, chunk 1.</strong> Prompt positions 0 to ${CHUNK - 1} go through the model in one batched forward pass, and K/V for all of them are written to the cache. (Chunk size ${CHUNK} here for display; <code class="i">--batch-size</code> defaults to 512.)` });
+KV_STEPS.push({ phase: 'prefill', from: CHUNK, to: PROMPT_N, loop: [3, 4, 5], txt: '<strong>Prefill, chunk 2.</strong> The rest of the prompt attends to the cached positions plus itself. Logits are needed only for the last position, which gives the first sampled token.' });
+for (let p = PROMPT_N; p < COLS; p++) KV_STEPS.push({ phase: 'decode', from: p, to: p + 1, loop: [4, 5, 6, 7, 8], txt: `<strong>Decode, position ${p}.</strong> Only the new token runs through the layers. Its query attends to all ${p + 1} cached keys (outlined), and exactly one new K/V row is appended. Positions 0 to ${p - 1} are <em>reused</em>, not recomputed.` });
+let kvI = 0, kvTimer = 0;
+const loopSpans = $$('#genLoop span');
+function kvRender() {
+  const s = KV_STEPS[kvI - 1];
+  for (let i = 0; i < COLS; i++) {
+    const filled = s && i < s.to, isNew = s && i >= s.from && i < s.to, cached = filled && !isNew;
+    kvRows.tok[i].className = 'kv-c' + (filled ? (isNew ? ' new' : ' tok') : '');
+    kvRows.tok[i].textContent = filled ? KV_TOK[i] : 'pos ' + i;
+    ['k', 'v'].forEach(r => { const c = kvRows[r][i]; c.className = 'kv-c' + (isNew ? ' new' : cached ? ' cached' : '') + (s && s.phase === 'decode' && r === 'k' && filled ? ' att' : ''); c.textContent = isNew ? 'write' : cached ? 'cached' : ''; });
+  }
+  loopSpans.forEach((sp, i) => sp.classList.toggle('on', !!s && s.loop.includes(i)));
+  $('#kvPhase').textContent = s ? s.phase : 'idle';
+  $('#kvNow').textContent = s ? (s.to - s.from) : 0;
+  $('#kvNo').textContent = s ? s.to : 0;
+  $('#kvExplain').innerHTML = s ? s.txt : 'The grid shows one layer\'s cache: <code class="i">[ctx, n_kv_head, head_dim]</code> FP32 rows, one column per position. Press Play.';
+}
+function kvStep() { if (kvI >= KV_STEPS.length) { kvStop(); return false; } kvI++; kvRender(); return true; }
+function kvStop() { clearInterval(kvTimer); kvTimer = 0; $('#kvPlay').textContent = '▶ Play'; }
+$('#kvPlay').addEventListener('click', () => {
+  if (kvTimer) { kvStop(); return; }
+  if (kvI >= KV_STEPS.length) { kvI = 0; kvRender(); }
+  $('#kvPlay').textContent = '❚❚ Pause'; kvStep(); kvTimer = setInterval(kvStep, 1700);
+});
+$('#kvStep').addEventListener('click', () => { kvStop(); if (!kvStep()) { kvI = 0; kvRender(); } });
+$('#kvReset').addEventListener('click', () => { kvStop(); kvI = 0; kvRender(); });
+onVisible($('#kvGrid'), v => { if (!v && kvTimer) kvStop(); });
+kvRender();
+
+/* Architecture rail sync */
+const railLinks = $$('.rail a');
+if ('IntersectionObserver' in window) {
+  const lio = new IntersectionObserver(es => es.forEach(e => {
+    if (e.isIntersecting) railLinks.forEach(a => { const on = a.dataset.layer === e.target.id; a.classList.toggle('active', on); on ? a.setAttribute('aria-current', 'step') : a.removeAttribute('aria-current'); if (on && innerWidth <= 1024) { const ol = a.closest('ol'); ol.scrollLeft = a.parentElement.offsetLeft - (ol.clientWidth - a.parentElement.offsetWidth) / 2; } });
+  }), { rootMargin: '-40% 0px -55% 0px' });
+  $$('.layer').forEach(l => lio.observe(l));
+}
+
+/* ============================================================
+   INFERENCE DEMO — conceptual simulation
+   ============================================================ */
+const D = {
+  prompt: $('#dPrompt'), model: $('#dModel'), tpl: $('#dTpl'), tplName: $('#dTplName'), toks: $('#dToks'), out: $('#dOut'), explain: $('#dExplain'),
+  stages: $$('#dStages li'), phase: $('#dPhase'), np: $('#dNP'), ng: $('#dNG'), kv: $('#dKV'), kvBar: $('#dKVBar'), layers: $('#dLayers'), chain: $('#dChain'),
+  run: $('#dRun'), pause: $('#dPause'), reset: $('#dReset'),
+};
+const SPEEDS = [0.5, 1, 2, 4];
+const speed = () => SPEEDS[+$('#dSpeed').value];
+const fmt2 = v => (+v).toFixed(2);
+[['dTemp', 'oTemp', fmt2], ['dTopk', 'oTopk', v => v], ['dTopp', 'oTopp', fmt2], ['dRep', 'oRep', fmt2], ['dSpeed', 'oSpeed', v => SPEEDS[v] + '×']].forEach(([i, o, f]) => {
+  const inp = $('#' + i), out = $('#' + o); const up = () => { out.textContent = f(inp.value); if (i !== 'dSpeed') renderChain(); }; inp.addEventListener('input', up); up();
+});
+for (let i = 0; i < 16; i++) D.layers.appendChild(h('i'));
+const layerCells = $$('i', D.layers);
+const MODELS = {
+  llama3: { tpl: 'llama3', kind: 'bpe', stop: '<|eot_id|>' },
+  llama3b: { tpl: 'llama3', kind: 'bpe', stop: '<|eot_id|>' },
+  tiny: { tpl: 'zephyr', kind: 'sp', stop: '</s>' },
+};
+const SYS = 'You are a helpful assistant.';
+function templ(m, user) {
+  if (m.tpl === 'llama3') return [['c', '<|start_header_id|>'], ['t', 'system'], ['c', '<|end_header_id|>'], ['t', '\n\n' + SYS], ['c', '<|eot_id|>'], ['c', '<|start_header_id|>'], ['t', 'user'], ['c', '<|end_header_id|>'], ['t', '\n\n' + user], ['c', '<|eot_id|>'], ['c', '<|start_header_id|>'], ['t', 'assistant'], ['c', '<|end_header_id|>'], ['t', '\n\n']];
+  return [['c', '<|system|>'], ['t', '\n' + SYS], ['c', '</s>'], ['t', '\n'], ['c', '<|user|>'], ['t', '\n' + user], ['c', '</s>'], ['t', '\n'], ['c', '<|assistant|>'], ['t', '\n']];
+}
+function pieces(text, kind) {
+  const parts = text.match(/\n+|\s?[A-Za-z]+|\s?\d|\s?[^\sA-Za-z\d]+|\s+/g) || [];
+  return parts.map(p => kind === 'bpe' ? p.replace(/ /g, 'Ġ').replace(/\n/g, 'Ċ') : p.replace(/ /g, '▁').replace(/\n/g, '<0x0A>'));
+}
+function renderChain() {
+  const t = +$('#dTemp').value, k = +$('#dTopk').value, p = +$('#dTopp').value, r = +$('#dRep').value;
+  const steps = [];
+  if (r !== 1) steps.push('repeat-penalty');
+  if (t === 0) steps.push('greedy (argmax)');
+  else { steps.push('temperature'); if (k > 0) steps.push('top-k'); steps.push('softmax'); if (p < 1) steps.push('top-p'); steps.push('sample'); }
+  D.chain.innerHTML = steps.map(s => `<span>${s}</span>`).join('');
+}
+function updateTplPreview() {
+  const m = MODELS[D.model.value];
+  D.tplName.textContent = m.tpl;
+  $('#dTokKind').textContent = m.kind === 'bpe' ? 'byte-level BPE · Ġ = space · illustrative split' : 'SentencePiece · ▁ = space · illustrative split';
+  D.tpl.innerHTML = templ(m, D.prompt.value.trim() || '…').map(([k, v]) => k === 'c' ? `<span class="sp">${esc(v)}</span>` : esc(v)).join('');
+}
+D.model.addEventListener('change', () => { if (!demo.running) updateTplPreview(); });
+D.prompt.addEventListener('input', () => { if (!demo.running) updateTplPreview(); });
+updateTplPreview(); renderChain();
+
+const OUTPUT_TEXT = 'This is an illustrative token stream, not a model answer. In Turbo.cpp each token here would be sampled from the last position\'s logits, its key and value appended to the cache, and the loop repeated until a stop token or the -n limit.';
+const demo = { running: false, paused: false, id: 0 };
+function wait(ms) {
+  const id = demo.id;
+  return new Promise((res, rej) => {
+    let left = ms / speed(), last = performance.now();
+    const tick = now => { if (id !== demo.id) return rej(new Error('cancel')); if (!demo.paused) left -= now - last; last = now; left <= 0 ? res() : requestAnimationFrame(tick); };
+    requestAnimationFrame(tick);
+  });
+}
+function stageOn(i) { D.stages.forEach((li, j) => { li.classList.toggle('on', j === i); if (j === i) li.classList.remove('done'); }); }
+function stageDone(i) { D.stages[i].classList.remove('on'); D.stages[i].classList.add('done'); }
+function setPhase(p) { D.phase.textContent = p; D.phase.className = 'phase ' + p; }
+let kvLen = 0;
+function setKV(n) { kvLen = n; D.kv.textContent = n; D.kvBar.style.width = Math.min(100, n / 256 * 100) + '%'; }
+async function sweep(ms) { for (let i = 0; i < layerCells.length; i++) { layerCells[i].classList.add('on'); if (i > 0) layerCells[i - 1].classList.remove('on'); await wait(ms); } layerCells[layerCells.length - 1].classList.remove('on'); }
+function addTok(text, cls) { const s = h('span', 'tk ' + (cls || '')); s.textContent = text; D.toks.appendChild(s); return s; }
+async function runDemo() {
+  const id = ++demo.id; demo.running = true; demo.paused = false;
+  D.run.disabled = true; D.pause.disabled = false; D.pause.textContent = 'Pause'; D.prompt.disabled = D.model.disabled = true;
+  resetView(true);
+  const m = MODELS[D.model.value]; const user = D.prompt.value.trim() || 'Why is the sky blue?';
+  try {
+    // 1. chat template
+    stageOn(0); setPhase('template');
+    D.explain.innerHTML = `<strong>Chat template.</strong> <code class="i">ChatTemplate::detect</code> finds the <code class="i">${m.tpl}</code> format from <code class="i">tokenizer.chat_template</code>, then wraps the system prompt and your message in the model's control tokens.`;
+    const parts = templ(m, user); D.tpl.innerHTML = '';
+    for (const [k, v] of parts) { D.tpl.insertAdjacentHTML('beforeend', k === 'c' ? `<span class="sp">${esc(v)}</span>` : esc(v)); await wait(90); }
+    stageDone(0); await wait(300);
+    // 2. tokenize
+    stageOn(1); setPhase('tokenize');
+    D.explain.innerHTML = m.kind === 'bpe'
+      ? '<strong>Tokenize.</strong> Byte-level BPE: a pre-tokenizer splits the text, bytes map to printable symbols (<code class="i">Ġ</code> = space), then merges apply by rank. Control tokens are matched longest-first. <em>The split shown here is illustrative.</em>'
+      : '<strong>Tokenize.</strong> SentencePiece: <code class="i">▁</code> marks spaces, merges are driven by score, and unknown bytes fall back to <code class="i">&lt;0xXX&gt;</code>. Control tokens are matched longest-first. <em>The split shown here is illustrative.</em>';
+    let np = 0;
+    for (const [k, v] of parts) {
+      const ps = k === 'c' ? [v] : pieces(v, m.kind);
+      for (const p of ps) { addTok(p, k === 'c' ? 'ctrl' : ''); np++; D.np.textContent = np; await wait(40); }
+    }
+    stageDone(1); await wait(300);
+    // 3. prefill
+    stageOn(2); setPhase('prefill');
+    D.explain.innerHTML = `<strong>Chunked prefill.</strong> All ${np} prompt tokens fit in one chunk of <code class="i">--batch-size</code> 512, so they go through the model in one batched pass. That makes it matrix-matrix work, and K/V for every prompt position is written at once.`;
+    await wait(400); stageDone(2);
+    stageOn(3); await sweep(55); stageDone(3);
+    stageOn(4); setKV(np); await wait(500); stageDone(4);
+    // 4. decode loop
+    setPhase('decode'); D.out.innerHTML = '';
+    const outToks = OUTPUT_TEXT.match(/\s?\S+/g); let ng = 0;
+    const caret = h('span', 'caret');
+    for (let t = 0; t <= outToks.length; t++) {
+      const last = t === outToks.length;
+      D.explain.innerHTML = t === 0
+        ? '<strong>Autoregressive decoding.</strong> From here on, every step runs a <em>single position</em> through all layers. Earlier positions are read from the KV cache, never recomputed.'
+        : D.explain.innerHTML;
+      stageOn(3); await sweep(t < 3 ? 22 : 9); stageDone(3);
+      stageOn(4); setKV(kvLen + 1); await wait(t < 3 ? 260 : 70); stageDone(4);
+      stageOn(5);
+      const chainEls = $$('span', D.chain);
+      for (const c of chainEls) { c.classList.add('on'); await wait(t < 3 ? 120 : 25); c.classList.remove('on'); }
+      stageDone(5); stageOn(6);
+      if (last) {
+        addTok(m.stop, 'ctrl');
+        D.explain.innerHTML = `<strong>Stop.</strong> The sampler produced <code class="i">${esc(m.stop)}</code>, which is in the stop set (EOS/EOT plus end-of-turn tokens), so generation ends. Control tokens are never printed. In interactive mode the cache persists for the next turn.`;
+      } else {
+        $$('.tk.cur', D.toks).forEach(x => x.classList.remove('cur'));
+        addTok(outToks[t].replace(/ /g, m.kind === 'bpe' ? 'Ġ' : '▁'), 'gen cur');
+        caret.remove(); D.out.appendChild(document.createTextNode(outToks[t])); D.out.appendChild(caret);
+        ng++; D.ng.textContent = ng;
+        if (t === 2) D.explain.innerHTML = '<strong>Decode step.</strong> New token → embedding → every block (its K/V row appended) → output_norm → lm_head on that one position → sampler chain → token text, buffered until it forms complete UTF-8.';
+      }
+      await wait(t < 3 ? 260 : 40); stageDone(6);
+    }
+    caret.remove(); setPhase('done');
+  } catch (e) { if (e.message !== 'cancel') console.error(e); return; }
+  finishDemo();
+}
+function finishDemo() { demo.running = false; D.run.disabled = false; D.run.textContent = '▶ Run again'; D.pause.disabled = true; D.prompt.disabled = D.model.disabled = false; }
+function resetView(keepTpl) {
+  D.toks.innerHTML = ''; D.np.textContent = '0'; D.ng.textContent = '0'; setKV(0); setPhase('idle');
+  D.stages.forEach(li => li.classList.remove('on', 'done')); layerCells.forEach(c => c.classList.remove('on'));
+  if (!keepTpl) { D.out.innerHTML = '<span class="muted">Press Run to start the simulation.</span>'; D.explain.textContent = 'Each stage is explained here as it runs.'; updateTplPreview(); }
+  else D.out.innerHTML = '';
+}
+D.run.addEventListener('click', runDemo);
+D.pause.addEventListener('click', () => { demo.paused = !demo.paused; D.pause.textContent = demo.paused ? 'Resume' : 'Pause'; if (demo.paused) setPhase(D.phase.textContent.replace(' (paused)', '') + ' (paused)'); else setPhase(D.phase.textContent.replace(' (paused)', '')); D.phase.className = 'phase ' + D.phase.textContent.split(' ')[0]; });
+D.reset.addEventListener('click', () => { demo.id++; demo.paused = false; finishDemo(); D.run.textContent = '▶ Run'; resetView(false); });
+
+/* ============================================================
+   PERFORMANCE — tabs
+   ============================================================ */
+const tabs = $$('.perf-tabs [role=tab]');
+function selectTab(t, focus) {
+  tabs.forEach(x => { const on = x === t; x.setAttribute('aria-selected', String(on)); x.tabIndex = on ? 0 : -1; $('#' + x.getAttribute('aria-controls')).hidden = !on; });
+  if (focus) t.focus();
+  if (t.id === 't-omp') ompDraw();
+}
+tabs.forEach((t, i) => {
+  t.addEventListener('click', () => selectTab(t));
+  t.addEventListener('keydown', e => {
+    let j = null; if (e.key === 'ArrowRight') j = (i + 1) % tabs.length; else if (e.key === 'ArrowLeft') j = (i - 1 + tabs.length) % tabs.length; else if (e.key === 'Home') j = 0; else if (e.key === 'End') j = tabs.length - 1;
+    if (j !== null) { e.preventDefault(); selectTab(tabs[j], true); }
+  });
+});
+
+/* ---------- A. mmap ---------- */
+const NP = 32;
+const mk = id => { const el = $('#' + id); const arr = []; for (let i = 0; i < NP; i++) { const c = h('i'); el.appendChild(c); arr.push(c); } return arr; };
+const pgFile = mk('pgFile'), pgCache = mk('pgCache'), pgProc = mk('pgProc');
+pgFile.forEach((c, i) => { c.style.background = i < 2 ? 'rgba(255,255,255,.12)' : i < 3 ? 'rgba(255,255,255,.07)' : 'rgba(115,230,181,.07)'; c.title = i < 2 ? 'header + KV metadata' : i < 3 ? 'tensor info' : i < 10 ? 'token_embd.weight' : i < 18 ? 'blk.0.*' : 'blk.1.* … output'; });
+let pgMode = 'mmap', resident = new Set(), pgBusy = 0;
+const pgTouch = [[4, 7], [10, 11, 12, 13, 14, 15, 16, 17], [10, 11, 12, 13, 14, 15, 16, 17]];
+function pgPaint() {
+  pgCache.forEach((c, i) => c.className = resident.has(i) ? 'res' : '');
+  pgProc.forEach((c, i) => { c.className = pgMode === 'read' ? 'cp' : ''; c.style.borderColor = pgMode === 'mmap' ? 'rgba(103,183,255,.35)' : ''; c.style.background = pgMode === 'mmap' && resident.has(i) ? 'rgba(103,183,255,.15)' : ''; });
+  $('#pgCacheN').textContent = resident.size + ' resident';
+  $('#pgHeapN').textContent = pgMode === 'read' ? NP + ' pages copied' : 'no copy · views into mapping';
+  $('#pgThirdLbl').textContent = pgMode === 'read' ? 'process heap buffer (second copy)' : 'process view: mapped address range';
+}
+async function pgFault(list, explain) {
+  const my = ++pgBusy;
+  for (const i of list) {
+    if (my !== pgBusy) return;
+    if (resident.has(i)) { pgCache[i].className = 'hit'; pgProc[i].className = 'hit'; }
+    else { pgCache[i].className = 'flt'; await sleep(160); resident.add(i); pgCache[i].className = 'res'; }
+    await sleep(60);
+  }
+  await sleep(500); if (my === pgBusy) pgPaint();
+  $('#pgExplain').innerHTML = explain;
+}
+async function pgLoad() {
+  resident = new Set(); pgPaint();
+  if (pgMode === 'mmap') {
+    await pgFault([0, 1, 2], '<strong>mmap():</strong> parsing reads only the header, metadata and tensor directory, so just those pages fault in. Weight pages stay on disk until a kernel touches them.');
+  } else {
+    const all = [...Array(NP).keys()];
+    await pgFault(all, '<strong>read() into heap:</strong> every page passes through the page cache <em>and</em> gets copied into a heap buffer before inference can start. That is two copies of the weights in RAM.');
+    pgPaint();
+  }
+}
+$$('#mmMode button').forEach(b => b.addEventListener('click', () => { $$('#mmMode button').forEach(x => x.setAttribute('aria-pressed', String(x === b))); pgMode = b.dataset.m; pgLoad(); }));
+$$('[data-touch]').forEach(b => b.addEventListener('click', () => {
+  const k = +b.dataset.touch; const list = pgTouch[k];
+  if (pgMode === 'read') { $('#pgExplain').innerHTML = 'With <code class="i">read()</code> the data is already in the heap buffer, so there are no faults. The cost was paid up front by copying the entire file.'; list.forEach(i => { pgProc[i].className = 'hit'; }); setTimeout(pgPaint, 700); return; }
+  const before = list.filter(i => resident.has(i)).length;
+  pgFault(list, k === 0
+    ? '<strong>Embedding lookup:</strong> <code class="i">Embedding</code> dequantizes one row per token, so only the pages holding those rows fault in. The rest of the table can stay on disk.'
+    : before === list.length
+      ? '<strong>Second touch:</strong> every page is already resident, so these are ordinary memory reads with no faults. (Under memory pressure the OS may still evict clean pages and fault them in again later.)'
+      : '<strong>First touch of blk.0:</strong> each page faults once and is filled from the page cache or disk. The tensor view already pointed here; nothing was copied.');
+}));
+$('#pgReset').addEventListener('click', pgLoad);
+pgLoad();
+
+/* ---------- B. SIMD ---------- */
+const simdRegs = $('#simdRegs'), simdInstr = $('#simdInstr');
+let simdMode = 'avx', simdBusy = 0;
+function simdBuild() {
+  simdRegs.innerHTML = '';
+  const row = (name, labels, cls) => { const r = h('div', 'reg'); r.appendChild(h('span', '', name)); const lanes = labels.map(l => { const d = h('div', 'lane ' + (cls || '')); d.textContent = l; r.appendChild(d); return d; }); simdRegs.appendChild(r); return lanes; };
+  if (simdMode === 'f16c') {
+    simdRegs._in = row('xmm0 fp16', [0, 1, 2, 3, 4, 5, 6, 7].map(i => 'h' + i), 'half');
+    simdRegs._out = row('ymm0 fp32', [0, 1, 2, 3, 4, 5, 6, 7].map(i => 'f' + i));
+  } else {
+    simdRegs._a = row(simdMode === 'scalar' ? 'a[i]' : 'ymm0 = a', [0, 1, 2, 3, 4, 5, 6, 7].map(i => 'a' + i));
+    simdRegs._b = row(simdMode === 'scalar' ? 'b[i]' : 'ymm1 = b', [0, 1, 2, 3, 4, 5, 6, 7].map(i => 'b' + i));
+    simdRegs._c = row(simdMode === 'scalar' ? 'acc' : 'ymm2 = acc', Array(8).fill('0'));
+  }
+  $('#simdCnt').textContent = ' 0'; $('#simdEl').textContent = ' 0'; simdInstr.textContent = simdMode === 'f16c' ? '// widen 8 × fp16 → 8 × fp32' : '// dot product of 16 floats';
+}
+async function simdRun() {
+  const my = ++simdBusy; simdBuild(); let cnt = 0, el = 0;
+  const set = (n, e) => { $('#simdCnt').textContent = ' ' + n; $('#simdEl').textContent = ' ' + e; };
+  if (simdMode === 'f16c') {
+    simdInstr.textContent = '__m128i h = _mm_loadu_si128(src);         // 8 × fp16 = 128 bit'; simdRegs._in.forEach(l => l.classList.add('on')); set(0, 0); await sleep(700); if (my !== simdBusy) return;
+    simdInstr.textContent = '__m256  f = _mm256_cvtph_ps(h);           // F16C: one instruction, 8 lanes'; simdRegs._out.forEach(l => l.classList.add('out')); set(++cnt, 8); $('#simdEl').textContent = ' 8 (of 8)';
+    return;
+  }
+  for (let base = 0; base < 16; base += 8) {
+    const idx = base / 8;
+    [simdRegs._a, simdRegs._b].forEach((r, k) => r.forEach((l, i) => l.textContent = (k ? 'b' : 'a') + (base + i)));
+    if (simdMode === 'scalar') {
+      for (let i = 0; i < 8; i++) {
+        if (my !== simdBusy) return;
+        [simdRegs._a, simdRegs._b].forEach(r => r.forEach((l, j) => l.classList.toggle('on', j === i)));
+        simdInstr.textContent = `acc = fmaf(a[${base + i}], b[${base + i}], acc);   // 1 element`;
+        simdRegs._c[0].textContent = 'Σ' + (base + i); simdRegs._c[0].classList.add('out');
+        set(++cnt, ++el); await sleep(240);
+      }
+    } else {
+      if (my !== simdBusy) return;
+      simdInstr.textContent = `a = _mm256_loadu_ps(x + ${base}); b = _mm256_loadu_ps(y + ${base});`;
+      [simdRegs._a, simdRegs._b].forEach(r => r.forEach(l => l.classList.add('on'))); await sleep(600); if (my !== simdBusy) return;
+      simdInstr.textContent = `acc = _mm256_fmadd_ps(a, b, acc);   // 8 multiply-adds, 1 instruction (#${idx + 1})`;
+      simdRegs._c.forEach((l, i) => { l.textContent = idx ? `+a${base + i}b${base + i}` : `a${i}b${i}`; l.classList.add('out'); });
+      el += 8; set(++cnt, el); await sleep(900);
+      [simdRegs._a, simdRegs._b].forEach(r => r.forEach(l => l.classList.remove('on')));
+    }
+  }
+  if (my !== simdBusy) return;
+  if (simdMode === 'avx') { simdInstr.textContent = '// then one horizontal sum of the 8 lanes → scalar result'; }
+  else simdInstr.textContent = '// 16 scalar multiply-adds for 16 elements';
+}
+$$('#simdMode button').forEach(b => b.addEventListener('click', () => { $$('#simdMode button').forEach(x => x.setAttribute('aria-pressed', String(x === b))); simdMode = b.dataset.s; simdBusy++; simdBuild(); }));
+$('#simdRun').addEventListener('click', simdRun);
+simdBuild();
+
+/* ---------- C. Quantization ---------- */
+const QF = {
+  FP32: { w: 1, B: 4, parts: [['fp32', 4, '#67B7FF']], f: 'w = x                              // IEEE-754 binary32', d: 'Full precision. Used for norms, small tensors and FP32 GGUF weights.' },
+  FP16: { w: 1, B: 2, parts: [['fp16', 2, '#67B7FF']], f: 'w = fp16_to_fp32(h)                // F16C: _mm256_cvtph_ps', d: 'Half precision. It has a 10-bit mantissa and a smaller range. F16C converts 8 values per instruction.' },
+  Q8_0: { w: 32, B: 34, parts: [['d · fp16 · 2 B', 2, '#F5C26B'], ['qs · 32 × int8 · 32 B', 32, '#73E6B5']], f: 'w[i] = d · qs[i]', d: 'One fp16 scale per 32 weights, and every weight is a signed 8-bit integer. Rounding error is small relative to the block\'s largest value.' },
+  Q4_0: { w: 32, B: 18, parts: [['d · 2 B', 2, '#F5C26B'], ['qs · 32 × 4 bit · 16 B', 16, '#73E6B5']], f: 'w[j] = d · ((qs[j] & 0x0F) − 8)   w[j+16] = d · ((qs[j] >> 4) − 8)', d: 'Two 4-bit weights per byte, so only 16 levels per block. The memory footprint is very small but the rounding error is larger.' },
+  Q4_K: { w: 256, B: 144, parts: [['d 2 B', 2, '#F5C26B'], ['dmin 2 B', 2, '#F59E6B'], ['scales 12 B · 8 × (6-bit sc, 6-bit m)', 12, '#c4b5fd'], ['qs · 256 × 4 bit · 128 B', 128, '#73E6B5']], f: 'w = d·sc[s] · q − dmin·m[s]        // s = 32-weight sub-block', d: 'A 256-weight super-block with 8 sub-blocks. Each sub-block has its own 6-bit scale and minimum, which lets 4-bit weights follow the local range more closely than Q4_0.' },
+  Q6_K: { w: 256, B: 210, parts: [['ql · low 4 bit · 128 B', 128, '#73E6B5'], ['qh · high 2 bit · 64 B', 64, '#4fbf8f'], ['scales 16 × int8', 16, '#c4b5fd'], ['d 2 B', 2, '#F5C26B']], f: 'w = d · sc[s] · (q − 32)           // q = ql | qh << 4, s = 16-weight sub-block', d: '6-bit weights split into low and high bit planes, with a signed 8-bit scale for every 16 weights. Precision sits between Q4_K and Q8_0.' },
+};
+const qFmt = $('#qFmt'), qBits = $('#qBits'), qBlock = $('#qBlock');
+const bpw = k => QF[k].B * 8 / QF[k].w;
+Object.keys(QF).forEach(k => {
+  const b = h('button'); b.type = 'button'; b.textContent = k; b.dataset.k = k; b.setAttribute('aria-pressed', 'false'); b.addEventListener('click', () => qSel(k)); qFmt.appendChild(b);
+  const r = h('button', 'row'); r.type = 'button'; r.dataset.k = k;
+  r.innerHTML = `<span>${k}</span><span class="tr"><i style="width:0"></i></span><span>${+bpw(k).toFixed(4)} b/w</span>`;
+  r.addEventListener('click', () => qSel(k)); qBits.appendChild(r);
+});
+qBits.insertAdjacentHTML('afterbegin', '<div class="lbl-sm" style="margin-top:0"><span>bits per weight (theoretical)</span><span>vs FP32</span></div>');
+let qBitsShown = false;
+function qSel(k) {
+  const f = QF[k];
+  $$('button', qFmt).forEach(b => b.setAttribute('aria-pressed', String(b.dataset.k === k)));
+  $$('.row', qBits).forEach(r => r.classList.toggle('sel', r.dataset.k === k));
+  $('#qTitle').textContent = `${k} · block anatomy`;
+  $('#qBlkLbl').textContent = f.w > 1 ? `one block = ${f.w} weights` : 'one weight';
+  $('#qBlkBytes').textContent = `${f.B} bytes → ${+bpw(k).toFixed(4)} bits/weight · ${(32 / bpw(k)).toFixed(2)}× smaller than FP32 (theoretical)`;
+  qBlock.innerHTML = f.parts.map(([n, b, c]) => `<span style="flex:${b} 1 0;background:${c}22;border-bottom:2px solid ${c}" title="${n}">${n}</span>`).join('');
+  $('#qFormula').textContent = f.f; $('#qDesc').textContent = f.d;
+}
+function qBars() { if (qBitsShown) return; qBitsShown = true; $$('.row', qBits).forEach(r => r.querySelector('i').style.width = (bpw(r.dataset.k) / 32 * 100) + '%'); }
+onVisible(qBits, v => { if (v) qBars(); });
+qSel('Q4_K');
+
+/* ---------- D. OpenMP ---------- */
+const ompCanvas = $('#ompCanvas'), octx = ompCanvas.getContext('2d');
+let ompSched = 'dynamic', ompPlan = null, ompT0 = 0, ompRunning = false, ompProgress = 1;
+const NCHUNK = 16;
+function ompPlanMake() {
+  const T = +$('#ompT').value, hybrid = $('#ompHybrid').checked;
+  const P = hybrid ? Math.max(1, Math.ceil(T / 2)) : T;
+  const speedOf = t => (t < P ? 1 : 0.55);
+  // deterministic pseudo-jitter so runs are reproducible
+  const work = Array.from({ length: NCHUNK }, (_, i) => 1 + ((i * 37) % 7 - 3) * 0.03);
+  const lanes = Array.from({ length: T }, (_, t) => ({ t, sp: speedOf(t), jobs: [], end: 0 }));
+  if (ompSched === 'static') {
+    const per = Math.ceil(NCHUNK / T);
+    for (let c = 0; c < NCHUNK; c++) { const L = lanes[Math.min(T - 1, Math.floor(c / per))]; const d = work[c] / L.sp; L.jobs.push({ c, s: L.end, e: L.end + d }); L.end += d; }
+  } else {
+    for (let c = 0; c < NCHUNK; c++) { const L = lanes.reduce((a, b) => (b.end < a.end ? b : a)); const d = work[c] / L.sp; L.jobs.push({ c, s: L.end, e: L.end + d }); L.end += d; }
+  }
+  const span = Math.max(...lanes.map(l => l.end));
+  return { lanes, span, T, P, hybrid };
+}
+function ompDraw() {
+  if (!ompPlan) ompPlan = ompPlanMake();
+  const dpr = Math.min(devicePixelRatio || 1, 2), W = ompCanvas.clientWidth, H = ompCanvas.clientHeight;
+  if (!W) return;
+  ompCanvas.width = W * dpr; ompCanvas.height = H * dpr; octx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  octx.clearRect(0, 0, W, H);
+  const { lanes, span } = ompPlan; const maxSpan = ompPlan.maxRef || span;
+  const left = 58, right = 12, top = 38, laneH = Math.min(22, (H - top - 12) / lanes.length - 3);
+  const now = ompProgress * span;
+  // queue
+  octx.font = '10px JetBrains Mono, monospace'; octx.fillStyle = C.dim; octx.fillText('row chunks', 8, 18);
+  const qw = (W - left - right) / NCHUNK;
+  for (let c = 0; c < NCHUNK; c++) {
+    const taken = lanes.some(l => l.jobs.some(j => j.c === c && j.s <= now));
+    octx.strokeStyle = 'rgba(255,255,255,.14)'; octx.strokeRect(left + c * qw + 1, 8, qw - 3, 16);
+    if (!taken) { octx.fillStyle = 'rgba(103,183,255,.35)'; octx.fillRect(left + c * qw + 1, 8, qw - 3, 16); }
+  }
+  const sx = (W - left - right) / maxSpan;
+  lanes.forEach((L, i) => {
+    const y = top + i * (laneH + 3);
+    octx.fillStyle = C.muted; octx.fillText(`T${L.t} ${ompPlan.hybrid ? (L.sp === 1 ? 'P' : 'E') : ''}`, 8, y + laneH * .72);
+    octx.fillStyle = 'rgba(255,255,255,.03)'; octx.fillRect(left, y, W - left - right, laneH);
+    L.jobs.forEach(j => {
+      if (j.s > now) return;
+      const e = Math.min(j.e, now);
+      const hue = 150 + (j.c / NCHUNK) * 60;
+      octx.fillStyle = `hsla(${hue},70%,62%,${e < j.e ? .45 : .8})`;
+      octx.fillRect(left + j.s * sx + 1, y + 1, Math.max(1, (e - j.s) * sx - 2), laneH - 2);
+      if ((j.e - j.s) * sx > 18 && e === j.e) { octx.fillStyle = '#04110b'; octx.fillText(String(j.c), left + j.s * sx + 4, y + laneH * .72); }
+    });
+    if (ompProgress >= 1 && L.end < span - 1e-6) {
+      const x0 = left + L.end * sx, x1 = left + span * sx;
+      octx.save(); octx.beginPath(); octx.rect(x0, y, x1 - x0, laneH); octx.clip();
+      octx.strokeStyle = 'rgba(243,139,139,.45)'; for (let k = x0 - laneH; k < x1; k += 6) { octx.beginPath(); octx.moveTo(k, y + laneH); octx.lineTo(k + laneH, y); octx.stroke(); }
+      octx.restore();
+    }
+  });
+  if (ompProgress >= 1) { octx.strokeStyle = C.warn; octx.setLineDash([3, 3]); octx.beginPath(); octx.moveTo(left + span * sx, top - 6); octx.lineTo(left + span * sx, top + lanes.length * (laneH + 3)); octx.stroke(); octx.setLineDash([]); }
+}
+function ompRun() {
+  ompPlan = ompPlanMake();
+  // fixed time axis: the static schedule's span, so both schedules compare on one scale
+  const saved = ompSched; ompSched = 'static'; const ref = ompPlanMake().span; ompSched = saved;
+  ompPlan.maxRef = Math.max(ref, ompPlan.span);
+  const idleLanes = ompPlan.lanes.filter(l => ompPlan.span - l.end > 0.3).length;
+  const msg = ompSched === 'dynamic'
+    ? `<strong>schedule(dynamic):</strong> each thread grabs the next chunk as soon as it finishes, so ${ompPlan.hybrid ? 'faster P-cores simply take more chunks and ' : ''}all threads finish within about one chunk of each other.`
+    : `<strong>schedule(static):</strong> chunks are split evenly up front. ${ompPlan.hybrid && ompPlan.T > 1 ? 'The slower E-core threads finish last, and ' + idleLanes + ' thread(s) sit idle (hatched) waiting for them.' : 'With equal-speed cores and an even split this works well, but any imbalance leaves threads idle.'}`;
+  if (RM) { ompProgress = 1; ompDraw(); $('#ompExplain').innerHTML = msg; return; }
+  ompProgress = 0; ompT0 = performance.now(); ompRunning = true; $('#ompExplain').innerHTML = 'Distributing chunks…';
+  const step = t => { if (!ompRunning) return; ompProgress = Math.min(1, (t - ompT0) / 2600); ompDraw(); if (ompProgress < 1) requestAnimationFrame(step); else { ompRunning = false; $('#ompExplain').innerHTML = msg; } };
+  requestAnimationFrame(step);
+}
+$('#ompT').addEventListener('input', () => { $('#ompTO').textContent = $('#ompT').value; ompRunning = false; ompProgress = 1; ompRun(); });
+$('#ompHybrid').addEventListener('change', ompRun);
+$$('#ompSched button').forEach(b => b.addEventListener('click', () => { $$('#ompSched button').forEach(x => x.setAttribute('aria-pressed', String(x === b))); ompSched = b.dataset.s; ompRun(); }));
+$('#ompRun').addEventListener('click', ompRun);
+addEventListener('resize', () => { if (!$('#p-omp').hidden) ompDraw(); });
+onVisible(ompCanvas, v => { if (!v) { ompRunning = false; ompProgress = 1; ompDraw(); } });
+
+/* ============================================================
+   CLI — flags table + simulated terminal
+   ============================================================ */
+const FLAGS = [
+  ['-m, --model <path>', 'GGUF model file (required)'], ['-p, --prompt <text>', 'prompt (single-shot unless -i is given)'], ['-i, --interactive', 'multi-turn chat mode'],
+  ['-s, --system <text>', 'system prompt (default: "You are a helpful assistant.")'], ['--raw', 'do not apply a chat template to the prompt'],
+  ['-n, --n-predict <int>', 'max tokens to generate per turn (default 256, -1 = until ctx full)'], ['-c, --ctx-size <int>', 'context size / KV-cache length (default 2048)'],
+  ['-t, --threads <int>', 'OpenMP threads (default: all cores)'], ['-b, --batch-size <int>', 'prefill chunk size (default 512)'], ['--temp <float>', 'temperature, 0 = greedy (default 0.8)'],
+  ['--top-k <int>', 'top-k sampling, 0 = off (default 40)'], ['--top-p <float>', 'nucleus sampling, 1 = off (default 0.95)'], ['--repeat-penalty <f>', 'repetition penalty, 1 = off (default 1.1)'],
+  ['--repeat-last-n <int>', 'window for the repetition penalty (default 64)'], ['--seed <uint64>', 'RNG seed (default: random)'], ['--verbose', 'print model/loader details'], ['-h, --help', 'show this help'],
+];
+$('#flagBody').innerHTML = FLAGS.map(([f, d]) => `<tr><td><code>${esc(f)}</code></td><td>${esc(d)}</td></tr>`).join('');
+const USAGE_OPTS = [
+  ['-m, --model <path>', 'GGUF model file (required)'], ['-p, --prompt <text>', 'prompt (single-shot unless -i is given)'], ['-i, --interactive', 'multi-turn chat mode'],
+  ['-s, --system <text>', 'system prompt (default: "You are a helpful assistant.")'], ['    --raw', 'do not apply a chat template to the prompt'],
+  ['-n, --n-predict <int>', 'max tokens to generate per turn (default 256, -1 = until ctx full)'], ['-c, --ctx-size <int>', 'context size / KV-cache length (default 2048)'],
+  ['-t, --threads <int>', 'OpenMP threads (default: all cores)'], ['-b, --batch-size <int>', 'prefill chunk size (default 512)'], ['    --temp <float>', 'temperature, 0 = greedy (default 0.8)'],
+  ['    --top-k <int>', 'top-k sampling, 0 = off (default 40)'], ['    --top-p <float>', 'nucleus sampling, 1 = off (default 0.95)'], ['    --repeat-penalty <f>', 'repetition penalty, 1 = off (default 1.1)'],
+  ['    --repeat-last-n <int>', 'window for the repetition penalty (default 64)'], ['    --seed <uint64>', 'RNG seed (default: random)'], ['    --verbose', 'print model/loader details'], ['-h, --help', 'show this help'],
+];
+const usage = argv0 => `Usage: ${argv0} -m <model.gguf> [options]\n\nOptions:\n` + USAGE_OPTS.map(([f, d]) => '  ' + f.padEnd(24) + '  ' + d).join('\n') +
+  `\n\nExamples:\n  ${argv0} -m Llama-3.2-1B-Instruct-Q8_0.gguf -p "Why is the sky blue?"\n  ${argv0} -m tinyllama-1.1b-chat.Q4_0.gguf -i --temp 0.7`;
+
+const termOut = $('#termOut'), termIn = $('#termIn'), termPS = $('#termPS');
+const T = { mode: 'shell', profile: false, argv0: 'turbo_chat', hist: [], hi: 0 };
+function tprint(text, cls) { const s = h('span', cls || ''); s.textContent = text + '\n'; termOut.appendChild(s); termOut.scrollTop = termOut.scrollHeight; }
+function tline(html) { const s = h('span'); s.innerHTML = html + '\n'; termOut.appendChild(s); termOut.scrollTop = termOut.scrollHeight; }
+function splitArgs(s) { const out = []; const re = /"([^"]*)"|'([^']*)'|(\S+)/g; let m; while ((m = re.exec(s))) out.push(m[1] ?? m[2] ?? m[3]); return out; }
+const NUM_FLAGS = { '-n': 'n', '--n-predict': 'n', '-c': 'ctx', '--ctx-size': 'ctx', '-t': 't', '--threads': 't', '-b': 'b', '--batch-size': 'b', '--temp': 'temp', '--top-k': 'topk', '--top-p': 'topp', '--repeat-penalty': 'rep', '--repeat-last-n': 'rln', '--seed': 'seed' };
+const README_SAMPLE = { model: 'Llama-3.2-3B-Instruct-Q4_K_M.gguf', prompt: 'What is the capital of France?' };
+function perfLine() { return '[perf] prefill: … tok in … ms (… tok/s) | decode: … tok in … ms (… tok/s, … ms/tok) | peak RSS: … MB'; }
+function profileTable() {
+  const row = (a, b, c, d) => '[profile] ' + a.padEnd(22) + b.padStart(12) + c.padStart(10) + d.padStart(12);
+  tprint(''); tprint(row('op', 'total ms', 'calls', 'ms/call'), 'dim');
+  ['matmul.weights', 'attention.core', 'rmsnorm', 'swiglu', 'embedding'].forEach(o => tprint(row(o, '…', '…', '…'), 'dim'));
+  tprint('# rows are sorted by total time; ops that never ran are omitted (matmul.fp32_generic may also appear)', 'dim');
+}
+function turbo(args) {
+  const o = { model: '', prompt: '', i: false, raw: false, ctx: 2048, temp: 0.8, topk: 40, topp: 0.95, rep: 1.1, seed: null, b: 512 };
+  try {
+    for (let i = 0; i < args.length; i++) {
+      const a = args[i];
+      const need = () => { if (i + 1 >= args.length) throw new Error('missing value for ' + a); return args[++i]; };
+      if (a === '-h' || a === '--help') { tprint(usage(T.argv0)); return; }
+      else if (a === '-m' || a === '--model') o.model = need();
+      else if (a === '-p' || a === '--prompt') o.prompt = need();
+      else if (a === '-s' || a === '--system') need();
+      else if (a === '-i' || a === '--interactive') o.i = true;
+      else if (a === '--raw') o.raw = true;
+      else if (a === '--verbose') o.verbose = true;
+      else if (a in NUM_FLAGS) { const v = need(); const n = Number(v); if (!isFinite(n)) throw new Error('stoi/stof: invalid argument'); o[NUM_FLAGS[a]] = n; }
+      else if (!o.model && a && a[0] !== '-') o.model = a;
+      else throw new Error('unknown argument: ' + a);
+    }
+    if (!o.model) { tprint(usage(T.argv0)); return; }
+    if (o.ctx < 16) throw new Error('--ctx-size must be >= 16');
+    if (o.b < 1) throw new Error('--batch-size must be >= 1');
+  } catch (e) { tprint('error: ' + e.message + '\n', 'err'); tprint(usage(T.argv0)); return; }
+  if (!o.prompt) o.i = true;
+  const isSample = o.model === README_SAMPLE.model;
+  const tplName = o.raw ? 'raw' : /llama-3/i.test(o.model) ? 'llama3' : /tinyllama/i.test(o.model) ? 'zephyr' : '…';
+  if (isSample) tprint('[turbo] model: Llama 3.2 3B Instruct (llama, 28 layers, d=3072, heads 24/8, vocab 128256)', 'dim');
+  else tprint('[turbo] model: … (llama, … layers, d=…, heads …/…, vocab …)', 'dim');
+  tprint(`[turbo] template: ${tplName} | ctx ${o.ctx} | threads … | temp ${+o.temp} top-k ${o.topk} top-p ${+o.topp} repeat ${+o.rep} seed ${o.seed ?? '…'}`, 'dim');
+  tprint(isSample ? '[turbo] mmap+parse: 35.0 ms | total load: 140.0 ms | file: 1925.8 MB' : '[turbo] mmap+parse: … ms | total load: … ms | file: … MB', 'dim');
+  if (isSample) tprint('# the three lines above are the README\'s sample output', 'acc2');
+  if (o.prompt) {
+    if (o.i) tprint('> ' + o.prompt);
+    if (isSample && o.prompt === README_SAMPLE.prompt && o.temp === 0 && !o.raw) {
+      tprint('The capital of France is Paris.');
+      tprint('\n[perf] prefill: 28 tok in ... ms (... tok/s) | decode: 7 tok in ... ms (... tok/s, ... ms/tok) | peak RSS: 2041 MB', 'dim');
+      tprint('# output reproduced from the README sample; the browser did not run a model', 'acc2');
+    } else {
+      tprint('[simulated: model text is not generated in the browser]', 'wrn');
+      tprint('\n' + perfLine(), 'dim');
+    }
+  }
+  if (o.i) {
+    tprint("[turbo] interactive mode: type a message, '/reset' to clear context, '/exit' (or Ctrl+C at the prompt) to quit.", 'dim');
+    T.mode = 'chat'; termPS.textContent = '>';
+  } else if (T.profile) { profileTable(); T.profile = false; }
+}
+function runCmd(raw) {
+  const line = raw.trim();
+  if (T.mode === 'chat') {
+    tline('<span class="acc">&gt;</span> ' + esc(raw));
+    if (!line) return;
+    if (['/exit', '/quit', 'exit', 'quit'].includes(line)) { T.mode = 'shell'; termPS.textContent = '$'; if (T.profile) { profileTable(); T.profile = false; } return; }
+    if (line === '/reset') { tprint('[turbo] context cleared.', 'dim'); return; }
+    tprint('[simulated reply: the browser cannot run the model]', 'wrn'); tprint('\n' + perfLine(), 'dim'); return;
+  }
+  tline('<span class="acc">$</span> ' + esc(raw));
+  if (!line) return;
+  let args = splitArgs(line);
+  T.profile = false;
+  if (/^TURBO_PROFILE=/.test(args[0])) { T.profile = args[0] !== 'TURBO_PROFILE=0'; args = args.slice(1); }
+  else if (/^TURBO_REF_DOT=/.test(args[0])) { tprint('# TURBO_REF_DOT=1: quantized dot products use dequantize-then-FP32 (debug)', 'acc2'); args = args.slice(1); }
+  const cmd = args[0] || '', rest = args.slice(1), base = cmd.replace(/^(\.\/)?(build\/)?/, '').replace(/\.exe$/, '');
+  if (cmd === 'help') {
+    tprint('Simulated commands (output format follows the real programs):', 'acc2');
+    ['turbo_chat --help', 'turbo_chat -m <model.gguf> -p "<prompt>" [flags]', 'turbo_chat -m <model.gguf> -i       (then /reset, /exit)', 'TURBO_PROFILE=1 build/turbo_chat -m model.gguf -p "Hi" -n 64', 'build/run_loader model.gguf [--dump-row <tensor> <row>]', 'build/benchmark_gemm · build/benchmark_quant', 'clear'].forEach(l => tprint('  ' + l));
+    return;
+  }
+  if (cmd === 'clear') { termOut.innerHTML = ''; return; }
+  if (base === 'turbo_chat') { T.argv0 = cmd; turbo(rest); return; }
+  if (base === 'run_loader') {
+    if (!rest[0]) { tprint('Usage: ' + cmd + ' <model.gguf> [--dump-row <tensor> <row> [count]]'); return; }
+    if (rest[1] === '--dump-row') { tprint(`# ${rest[2] || '<tensor>'} row ${rest[3] || '0'}: one dequantized value per line (printf "%.9g")`, 'acc2'); tprint('…\n…\n…', 'dim'); tprint('# values come from your model file; none are shown here', 'wrn'); return; }
+    tprint('Model: … [llama]  GGUF v…\n  layers=… hidden=… ffn=… heads=… kv_heads=… head_dim=…\n  ctx_train=… rope_base=… rms_eps=…\n  vocab=… tokenizer=…/… bos=… eos=…\n  tensors=… data_offset=…', 'dim');
+    tprint('\nTensors:\n  token_embd.weight  …  […, …]\n  blk.0.attn_norm.weight  …  […]\n  blk.0.attn_q.weight  …  […, …]\n  …', 'dim');
+    tprint('# format from GGUFLoader::print_summary(); values depend on the file', 'acc2'); return;
+  }
+  if (base === 'benchmark_gemm') {
+    tprint('--- Turbo Engine Benchmark Suite ---\n');
+    [256, 512, 1024, 2048].forEach(n => { tprint(`Benchmarking GEMM: ${n}x${n} * ${n}x${n}`); tprint('Average Latency : … ms\nCompute         : … GFLOPS\nBandwidth       : … GB/s', 'dim'); tprint('-'.repeat(50), 'dim'); });
+    tprint('# no published results: run it on your hardware', 'wrn'); return;
+  }
+  if (base === 'benchmark_quant') {
+    tprint('--- Turbo.cpp GEMM Benchmark ---\nMatrix Dimensions: [4096x4096]');
+    tprint('FP32 Matmul: … ms | Bandwidth: … GB/s\nQ8_0 Matmul: … ms | Bandwidth: … GB/s\nQ8_0 Speedup Factor: …x\n\nQ4_0 Matmul: … ms | Bandwidth: … GB/s\nQ4_0 Speedup Factor: …x', 'dim');
+    tprint('# no published results: run it on your hardware', 'wrn'); return;
+  }
+  if (base === 'run_generation') { tprint('# minimal library example: greedy, ctx 1024; prints the prompt continuation', 'acc2'); tprint('[simulated: model text is not generated in the browser]', 'wrn'); return; }
+  if (['cmake', 'ctest', 'git', 'pacman', 'make', 'ninja'].includes(cmd)) { tprint(`${cmd}: not available in this simulation. See the Documentation section for the exact build steps.`, 'wrn'); return; }
+  tprint(`${cmd}: command not found in this simulation (type 'help')`, 'err');
+}
+$('#termForm').addEventListener('submit', e => { e.preventDefault(); const v = termIn.value; if (v.trim()) { T.hist.push(v); T.hi = T.hist.length; } termIn.value = ''; runCmd(v); });
+termIn.addEventListener('keydown', e => {
+  if (e.key === 'ArrowUp' && T.hist.length) { e.preventDefault(); T.hi = Math.max(0, T.hi - 1); termIn.value = T.hist[T.hi]; }
+  else if (e.key === 'ArrowDown' && T.hist.length) { e.preventDefault(); T.hi = Math.min(T.hist.length, T.hi + 1); termIn.value = T.hist[T.hi] || ''; }
+  else if (e.key === 'c' && e.ctrlKey && !termIn.selectionEnd) { if (T.mode === 'chat') { e.preventDefault(); tprint('^C', 'dim'); T.mode = 'shell'; termPS.textContent = '$'; } }
+});
+$('#termOut').addEventListener('click', () => { if (!getSelection().toString()) termIn.focus({ preventScroll: true }); });
+const CMDS = [
+  ['Single prompt (README sample)', 'turbo_chat -m Llama-3.2-3B-Instruct-Q4_K_M.gguf -p "What is the capital of France?" --temp 0'],
+  ['Single prompt', 'turbo_chat -m Llama-3.2-1B-Instruct-Q8_0.gguf -p "Why is the sky blue?"'],
+  ['Interactive chat', 'turbo_chat -m tinyllama-1.1b-chat-v1.0.Q4_0.gguf -i --temp 0.7'],
+  ['Raw completion, greedy', 'turbo_chat -m model.gguf --raw -p "The three primary colors are" -n 64 --temp 0'],
+  ['Per-op profile', 'TURBO_PROFILE=1 build/turbo_chat -m model.gguf -p "Hi" -n 64'],
+  ['Inspect a GGUF file', 'build/run_loader model.gguf'],
+  ['Help', 'turbo_chat --help'],
+];
+$('#cmdList').innerHTML = CMDS.map(([t, c], i) => `<div class="cmd"><div class="top"><span>${t}</span><span class="acts"><button class="mini" data-run="${i}" type="button">run ▸</button><button class="mini copy" type="button" data-copy="${esc(c)}">copy</button></span></div><code>${esc(c)}</code></div>`).join('');
+let typing = false;
+$('#cmdList').addEventListener('click', async e => {
+  const b = e.target.closest('[data-run]'); if (!b || typing) return;
+  typing = true; const c = CMDS[+b.dataset.run][1];
+  if (T.mode === 'chat') runCmd('/exit');
+  termIn.value = '';
+  for (let i = 0; i < c.length; i += RM ? c.length : 2) { termIn.value = c.slice(0, i + 2); await sleep(8); }
+  termIn.value = ''; T.hist.push(c); T.hi = T.hist.length; runCmd(c); typing = false;
+});
+tprint('# Turbo.cpp CLI · simulated terminal', 'acc2');
+tprint("# type 'help', or use the example commands. Nothing here executes native code.", 'dim');
+
+/* ============================================================
+   BENCHMARKS — methodology steps
+   ============================================================ */
+const BTXT = {
+  gemm: ['Sizes go from cache-friendly (256) toward RAM-bound (2048), as the source comment puts it. A and B are filled with constant dummy values.', 'Inside the kernel, A and B are packed into contiguous tiles so the inner AVX2+FMA loop streams unit-stride memory.', 'One untimed warm-up call (to warm caches and spin up the thread pool), then 10 timed runs, averaged.', 'GFLOPS = 2·M·N·K / avg time. GB/s = 4·(M·K + K·N + M·N) bytes / avg time, a nominal count of A, B and C traffic. Report your CPU, core count, compiler and flags alongside the numbers.'],
+  quant: ['One row of activations against a 4096×4096 weight: the shape of a single decode step\'s projection, which is bound by memory bandwidth.', 'The same shape in three storage formats, filled with constant dummy data (FP32 ones, zeroed quant blocks). Fewer bytes per weight means less data to stream per call.', 'Each format gets an untimed warm-up, then 100 timed X.matmul(W) calls. Tensor::matmul dispatches on dtype: the quantized tensors take the row-wise block kernels.', 'Bandwidth = weight bytes only (4096² × 4 B, or blocks × 34 B / 18 B) divided by the average time, in GiB/s printed as "GB/s". Speedup = FP32 ms / quant ms on the same machine.'],
+};
+$$('.flow-d').forEach(fd => {
+  const key = fd.dataset.bench, out = fd.nextElementSibling;
+  const show = b => { $$('button', fd).forEach(x => x.classList.toggle('sel', x === b)); out.textContent = BTXT[key][+b.dataset.i]; };
+  $$('button', fd).forEach(b => { b.addEventListener('click', () => show(b)); b.addEventListener('mouseenter', () => show(b)); });
+  show($('button', fd));
+});
+
+/* ============================================================
+   TEST COVERAGE MAP — names copied from tests/*.cpp
+   ============================================================ */
+const COV = [
+  ['Quantization parity', 'tests/test_quant.cpp', ['QuantParity.Avx2MatchesScalarAndFp32Reference', 'QuantParity.MatmulRoutesToBlockKernels', 'QuantParity.EmbeddingRowExtraction', 'Quantization.Q8KQuantizationRoundTrip', 'Quantization.BlockLayoutsAreBinaryExact', 'Quantization.ScalarDotProductQ8_0', 'Quantization.ScalarDotProductQ4_0'], 'QuantParity runs per format: Q8_0 · Q4_0 · Q4_K · Q6_K'],
+  ['Synthetic GGUF model', 'tests/test_model.cpp', ['SyntheticModelLoader.HyperParametersArePlumbed', 'SyntheticModelLoader.Fp32WeightOrientation', 'SyntheticModel.ForwardMatchesNaiveReference', 'SyntheticModel.KVCacheIncrementalDecodeMatchesFullForward'], 'SyntheticModel runs with FP32 and Q8_0 weights; prefill+decode vs full forward'],
+  ['Tokenizer', 'tests/test_tokenizer.cpp', ['TokenizerTest.BasicBPEEncodeDecode', 'TokenizerTest.GGUFIntegration', 'TokenizerTest.BPE_HelloWorld_Merge', 'TokenizerTest.Llama3BpeMergesAndRoundTrip', 'TokenizerTest.ControlTokensParsedAndHidden', 'TokenizerTest.SentencePieceSpacePrefixAndByteFallback', 'TokenizerTest.Utf8StreamBufferHoldsPartialSequences'], 'BPE + SentencePiece round-trips, control tokens, UTF-8 streaming'],
+  ['RoPE', 'tests/test_rope.cpp', ['RoPETest.AdjacentPairsMatchReference', 'RoPETest.NeoxPairsMatchReference', 'RoPETest.FrequencyFactorsDivideTheta', 'RoPETest.PositionOffsetAnd4DLayout'], 'against hand-computed values'],
+  ['Sampler', 'tests/test_sampler.cpp', ['SamplerTest.GreedyAndTopK1AreArgmax', 'SamplerTest.FixedSeedIsDeterministic', 'SamplerTest.TopPRestrictsToNucleus', 'SamplerTest.RepeatPenaltyDemotesHistoryTokens'], ''],
+  ['Neural network layers', 'tests/test_nn.cpp', ['LayerTest.LinearForwardPass', 'LayerTest.SwiGLUForwardPass', 'LayerTest.SwiGLUInvalidShape', 'LayerTest.EmbeddingForwardPass', 'LayerTest.EmbeddingOutOfBounds', 'LayerTest.RMSNormForwardPass'], ''],
+  ['Tensor file · softmax', 'tests/test_tensor.cpp', ['LayerTest.NumericallyStableSoftmax'], 'tensor views and matmul are exercised indirectly by the quant and model tests'],
+];
+$('#cov').innerHTML = COV.map(([t, f, list, p]) => `<div class="cov-c"><h4>${t}</h4><span class="f">${f}</span><ul>${list.map(n => `<li>${n}</li>`).join('')}</ul>${p ? `<p class="p" style="margin:8px 0 0">${p}</p>` : ''}</div>`).join('') +
+  `<div class="cov-c gap"><h4>No dedicated test</h4><span class="f" style="color:var(--dim)">honest gaps</span><ul><li>tensor view ops (reshape, transpose, slice)</li><li>chat template detection</li><li>generate() loop</li><li>GGUF loader error paths</li><li>FP32 packed GEMM</li><li>profiler · CLI</li></ul></div>`;
+
+/* ============================================================
+   ROADMAP
+   ============================================================ */
+const ROAD = [
+  ['GGUF model loading', 'mmap-backed loader for GGUF v2/v3, with hyper-parameters read from metadata.', 1],
+  ['Tensor runtime', 'Strided Storage/Tensor views with O(1) reshape, transpose, slice and broadcast.', 1],
+  ['Quantized kernels', 'FP32, FP16, Q8_0, Q4_0, Q4_K and Q6_K, each with scalar and AVX2 kernels.', 1],
+  ['Transformer components', 'Embedding, RMSNorm, RoPE, GQA attention, SwiGLU and TransformerBlock.', 1],
+  ['Tokenization', 'Byte-level BPE (Llama-3) and SentencePiece (Llama-2, TinyLlama).', 1],
+  ['KV cache', 'Per-layer FP32 cache, with chunked prefill then incremental decode.', 1],
+  ['CLI generation', 'turbo_chat: single-shot, interactive, raw mode, sampling flags and telemetry.', 1],
+  ['Benchmark programs', 'benchmark_gemm and benchmark_quant.', 1],
+  ['GoogleTest suite', 'Parity, model, tokenizer, RoPE, sampler and layer tests.', 1],
+  ['Additional CPU kernel optimizations', 'A possible direction. Not implemented.', 0],
+  ['Broader architecture support', 'A possible direction. Not implemented.', 0],
+  ['Expanded benchmark coverage', 'A possible direction, including published results with hardware details. Not implemented.', 0],
+  ['Further memory optimizations', 'A possible direction. Not implemented.', 0],
+  ['Additional quantization formats', 'A possible direction. Not implemented.', 0],
+  ['Improved runtime profiling', 'A possible direction. Not implemented.', 0],
+];
+const road = $('#roadTrack');
+road.innerHTML = ROAD.map(([t, d, done]) => `<div class="ms ${done ? '' : 'prop'}"><div class="dot"></div><span class="tag ${done ? 'ok' : 'prop'}">${done ? 'implemented' : 'proposed'}</span><h4 style="margin-top:10px">${t}</h4><p>${d}</p></div>`).join('');
+road.style.setProperty('--split', (ROAD.filter(r => r[2]).length / ROAD.length * 100) + '%');
+
+/* ============================================================
+   DOCS — OS tabs
+   ============================================================ */
+const BUILD = {
+  nix: 'cmake -S . -B build -DCMAKE_BUILD_TYPE=Release\ncmake --build build -j\nctest --test-dir build --output-on-failure',
+  win: 'pacman -S mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja\ncmake -S . -B build-mingw -G Ninja -DCMAKE_BUILD_TYPE=Release\ncmake --build build-mingw -j\nctest --test-dir build-mingw --output-on-failure',
+};
+const osBtns = $$('#osTabs button');
+function osSel(os) { osBtns.forEach(b => b.setAttribute('aria-selected', String(b.dataset.os === os))); $('#build-nix').hidden = os !== 'nix'; $('#build-win').hidden = os !== 'win'; $('#buildCopy').dataset.copy = BUILD[os]; }
+osBtns.forEach(b => b.addEventListener('click', () => osSel(b.dataset.os)));
+osSel(/Win/.test(navigator.platform || navigator.userAgent) ? 'win' : 'nix');
+})();
+</script>
+</body>
+</html>

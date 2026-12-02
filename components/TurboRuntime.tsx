@@ -10,7 +10,13 @@ import { initTurbo } from '@/lib/runtime';
  */
 export default function TurboRuntime() {
   useEffect(() => {
-    initTurbo();
+    // An error in the vanilla runtime (e.g. a section's markup was removed) must never
+    // reach React's error boundary, which would replace the whole page with an error screen.
+    try {
+      initTurbo();
+    } catch (err) {
+      console.error('[turbo] runtime init failed:', err);
+    }
   }, []);
   return null;
 }
